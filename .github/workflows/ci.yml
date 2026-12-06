@@ -21,7 +21,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e . pytest
-      - name: Run full pytest suite (kernel soundness, real Delft 2015, real LIGO GW150914, WASM, LSP, KG)
+      - name: Run full pytest suite (kernel soundness, real Delft 2015, real LIGO GW150914, PDE/N-body/QFT, linear-mem WASM, LSP, KG)
         run: python -m pytest -v
       - name: Run CLI demo
         run: python -m veriphy.cli demo
@@ -36,10 +36,30 @@ jobs:
           python-version: "3.12"
       - name: Install Python package
         run: pip install -e .
-      - name: Build & test independent Rust certificate checker
+      - name: Build & test full-parity Rust certificate checker
         working-directory: veriphy-kernel-rs
         run: |
           cargo test --verbose
           cargo build --release
-      - name: Cross-verify Python kernel <-> Rust kernel parity
+      - name: Cross-verify Python kernel <-> Rust kernel parity (all 15 cert-arith + phys-lite + lean4)
         run: python scripts/cross_check_kernels.py veriphy-kernel-rs/target/release/veriphy-kernel-rs
+
+  lean4-live-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install elan & Lean 4 toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: Build Lean 4 baseline proofs (CHSH, Eberhard, CH - zero sorry)
+        working-directory: lean4_baseline
+        run: |
+          lake build
+      - name: Run live Lean 4 adapter verification via isolated veriphy_kernel
+        run: |
+          pip install -e .
+          python scripts/verify_lean4_live.py

@@ -197,3 +197,85 @@ def tensor_monomials_equal(
 ) -> bool:
     """Check whether two tensor monomials are identically equal modulo symmetries & dummy indices."""
     return canonicalize_tensor_monomial(lhs, symmetries) == canonicalize_tensor_monomial(rhs, symmetries)
+
+
+def _split_tensor_poly(expr: MExpr, sign: int = 1) -> list[dict[str, object]]:
+    """Split a linear combination of tensor monomials into canonical kernel `tensor_poly` terms."""
+    if isinstance(expr, Num) and expr.value == 0:
+        return []
+    if isinstance(expr, BinOp) and expr.op == "+":
+        return _split_tensor_poly(expr.left, sign) + _split_tensor_poly(expr.right, sign)
+    if isinstance(expr, BinOp) and expr.op == "-":
+        return _split_tensor_poly(expr.left, sign) + _split_tensor_poly(expr.right, -sign)
+    if isinstance(expr, UnaryOp) and expr.op == "-":
+        return _split_tensor_poly(expr.operand, -sign)
+    coeff, tensors = _extract_monomial(expr)
+    c = coeff * sign
+    if c == 0:
+        return []
+    return [
+        {
+            "coeff": {"__rat__": f"{c.numerator}/{c.denominator}"},
+            "factors": [
+                {
+                    "name": t.name,
+                    "indices": [{"name": s.name, "upper": s.upper} for s in t.indices],
+                }
+                for t in tensors
+            ],
+        }
+    ]
+
+
+def build_tensor_poly_kernel_payload(
+    lhs: MExpr,
+    rhs: MExpr,
+    *,
+    use_bianchi: bool = True,
+    symmetries: dict[str, TensorSymmetry] | None = None,
+) -> dict[str, object]:
+    """Compile a multi-term tensor polynomial identity `lhs = rhs` (including First Bianchi!)
+    into an independent `cert-arith:tensor_poly` payload checked inside BOTH Python & Rust kernels!"""
+    payload: dict[str, object] = {
+        "arith_kind": "tensor_poly",
+        "use_bianchi": use_bianchi,
+        "lhs_terms": _split_tensor_poly(lhs),
+        "rhs_terms": _split_tensor_poly(rhs),
+    }
+    if symmetries:
+        payload["symmetries"] = {k: {"rank": v.rank, "kind": v.kind} for k, v in symmetries.items()}
+    return payload
+
+
+def expand_covariant_derivative(tensor: Tensor, deriv_idx: str, *, christoffel_sym: str = "Gamma") -> MExpr:
+    """Expand covariant derivative `∇_{deriv_idx} T^{...}_{...}` using Christoffel connection terms:
+
+      ∇_μ V^ν = ∂_μ V^ν + Γ^ν_{μ λ} V^λ
+      ∇_μ ω_ν = ∂_μ ω_ν - Γ^λ_{μ ν} ω_λ
+    Works for arbitrary rank (p, q) tensors!
+    """
+    from veriphy.expr_lang import Call
+
+    # Partial derivative leading term: d_{deriv_idx}(T)
+    cur: MExpr = Tensor(f"d_{deriv_idx}_{tensor.name}", tensor.indices)
+    for pos, slot in enumerate(tensor.indices):
+        dummy = f"lam{pos}"
+        if slot.upper:
+            # + Gamma[^slot, deriv_idx, dummy] * T[..., ^dummy, ...]
+            g_term = Tensor(
+                christoffel_sym,
+                (IndexSlot(slot.name, True), IndexSlot(deriv_idx, False), IndexSlot(dummy, False)),
+            )
+            new_slots = list(tensor.indices)
+            new_slots[pos] = IndexSlot(dummy, True)
+            cur = BinOp("+", cur, BinOp("*", g_term, Tensor(tensor.name, tuple(new_slots))))
+        else:
+            # - Gamma[^dummy, deriv_idx, slot] * T[..., dummy, ...]
+            g_term = Tensor(
+                christoffel_sym,
+                (IndexSlot(dummy, True), IndexSlot(deriv_idx, False), IndexSlot(slot.name, False)),
+            )
+            new_slots = list(tensor.indices)
+            new_slots[pos] = IndexSlot(dummy, False)
+            cur = BinOp("-", cur, BinOp("*", g_term, Tensor(tensor.name, tuple(new_slots))))
+    return cur

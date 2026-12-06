@@ -275,3 +275,101 @@ def taylor_with_lagrange_remainder(
         "remainder_derivative": cur,  # exact (order+1)-th symbolic derivative f^(n+1)(xi)
         "remainder_factorial": math.factorial(order + 1),
     }
+
+
+def solve_linear_eom_for_accel(eom_lhs: MExpr, qddot: str = "qddot") -> MExpr:
+    """Automatically solve an Euler-Lagrange equation `A * qddot + B = 0` for `qddot = -B / A`!
+
+    Enables direct, zero-duplication lowering from a `.phys` Lagrangian `L(q, qdot)`
+    to an executable 2nd-order RK4 ODE solver!
+    """
+    a_coeff = symbolic_diff(eom_lhs, qddot)
+    # Check linearity in qddot: ∂^2(eom)/∂(qddot)^2 == 0
+    if symbolic_diff(a_coeff, qddot) != ZERO:
+        raise ValueError(f"EOM is nonlinear in '{qddot}': cannot auto-solve linearly ({format_mexpr(eom_lhs)})")
+    if a_coeff == ZERO:
+        raise ValueError(f"EOM does not depend on '{qddot}': {format_mexpr(eom_lhs)}")
+    b_rest = simplify_expr(subst_mexpr(eom_lhs, {qddot: ZERO}))
+    return simplify_expr(BinOp("/", UnaryOp("-", b_rest), a_coeff))
+
+
+@dataclass(frozen=True)
+class FieldEulerLagrangeResult:
+    """Result of multi-field relativistic Euler-Lagrange variation + kernel certificate payload."""
+
+    field_name: str
+    lagrangian: MExpr
+    eom_lhs: MExpr
+    deriv_slots: list[dict[str, object]]
+    obligations_omega: list[dict[str, str]]
+    kernel_arith_payload: dict[str, object]
+
+
+def euler_lagrange_field(
+    lagrangian: MExpr,
+    field_name: str,
+    deriv_slots: list[dict[str, object]],
+) -> FieldEulerLagrangeResult:
+    """Derive relativistic field equations `sum_mu ∂_mu(∂L/∂(d_mu_phi)) - ∂L/∂phi = 0`
+    and build an independent `euler_lagrange_poly` certificate verified inside `veriphy_kernel`!
+
+    Each entry in `deriv_slots` has:
+      {"d_var": "d0_phi", "chain_map": {"d0_phi": "dd00_phi", ...}}
+    Covers Klein-Gordon (`L = (1/2)*(d0_phi^2 - d1_phi^2 - m^2*phi^2)`) and
+    Maxwell's equations (`L = -(1/4)*F_{mu nu} F^{mu nu} - J^mu A_mu`)!
+    """
+    from veriphy.lowering import mexpr_to_interval_ast
+
+    dL_dphi = symbolic_diff(lagrangian, field_name)
+    div_pi: MExpr = ZERO
+    for slot in deriv_slots:
+        dvar = str(slot["d_var"])
+        pi_k = symbolic_diff(lagrangian, dvar)
+        cmap: dict[str, str] = slot["chain_map"]  # type: ignore[assignment]
+        for src_v, dst_dv in cmap.items():
+            term = simplify_expr(BinOp("*", symbolic_diff(pi_k, src_v), Sym(dst_dv)))
+            if term != ZERO:
+                div_pi = simplify_expr(BinOp("+", div_pi, term))
+
+    eom_lhs = simplify_expr(BinOp("-", div_pi, dL_dphi))
+    obligations = [
+        {
+            "id": f"omega_field_boundary_{field_name}",
+            "statement": f"Field variation δ{field_name} vanishes on spacetime boundary ∂M (4D divergence theorem boundary term = 0)",
+        },
+        {
+            "id": f"omega_field_smooth_{field_name}",
+            "statement": f"Regularity: {field_name} ∈ C²(M) and Lagrangian density L ∈ C²",
+        },
+    ]
+    kernel_payload: dict[str, object] = {
+        "arith_kind": "euler_lagrange_poly",
+        "mode": "field",
+        "field": field_name,
+        "lagrangian": mexpr_to_interval_ast(lagrangian),
+        "claimed_eom": mexpr_to_interval_ast(eom_lhs),
+        "deriv_slots": deriv_slots,
+    }
+    return FieldEulerLagrangeResult(
+        field_name=field_name,
+        lagrangian=lagrangian,
+        eom_lhs=eom_lhs,
+        deriv_slots=deriv_slots,
+        obligations_omega=obligations,
+        kernel_arith_payload=kernel_payload,
+    )
+
+
+def build_particle_el_kernel_payload(el: EulerLagrangeResult) -> dict[str, object]:
+    """Build an independent `euler_lagrange_poly` kernel payload for a particle EulerLagrangeResult."""
+    from veriphy.lowering import mexpr_to_interval_ast
+
+    return {
+        "arith_kind": "euler_lagrange_poly",
+        "mode": "particle",
+        "q": el.q,
+        "qdot": el.qdot,
+        "qddot": el.qddot,
+        "lagrangian": mexpr_to_interval_ast(el.lagrangian),
+        "claimed_eom": mexpr_to_interval_ast(el.eom_lhs),
+    }

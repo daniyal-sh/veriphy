@@ -2,65 +2,68 @@
 
 **A standalone, theory-agnostic empirical verification engine for physics.**
 
-`veriphy` connects pluggable formal proof backends (`phys-lite`, `cert-arith`, and `lean4` / [Physlib](https://physlib.io/)) end-to-end to symbolic derivations, reproducible numerical & WebAssembly execution, circularity-aware experimental data DAGs, and composite statistical inference.
+`veriphy` connects pluggable formal proof backends (`phys-lite`, `cert-arith`, and live `lean4` / [Physlib](https://physlib.io/)) end-to-end to symbolic derivations, reproducible numerical & WebAssembly execution, circularity-aware experimental data DAGs, and composite statistical inference.
 
 Instead of hardcoding General Relativity, Quantum Mechanics, smooth manifolds, or Hilbert spaces, `veriphy` treats physical theories as **provisional, swappable axiom systems** tested against pinned empirical records through an explicit **4-Channel Verification Ledger**:
 
 ```text
 Postulates (Δ) + Conjectures (C) + Library Axioms (Λ)
-   ──[ Ch1: Isolated Proof Kernel + Scoped Obligations (Ω) ]──▶  Verified Prediction / Bound
-                                                                        │
-   ──[ Ch2: Exact Intervals / Symplectic ODE / 1D QM / WASM ]───────────▼
-                                                                 Evaluated Observable
-   ──[ Ch3: SHA-256 Experiment DAG + Circularity Detector ]─────────────▼
-                                                                Empirical Test (Ch4)
+   ──[ Ch1: Isolated Dual-Kernel + Hard Ω Gate ]──────────────────▶  Verified Prediction / Bound
+                                                                            │
+   ──[ Ch2: Exact Intervals / PDE / N-Body / QFT / WASM ]───────────────────▼
+                                                                     Evaluated Observable
+   ──[ Ch3: SHA-256 Experiment DAG + Declarative Filter + Circ. ]───────────▼
+                                                                    Empirical Test (Ch4)
 ```
 
 ---
 
-## Core Architecture
+## Core Architecture (v1.0)
 
-1. **Isolated Dual-Checker Certificate Boundary (De Bruijn Criterion):**
-   - Untrusted symbolic search (e-graphs, calculus, tensors, operators, LLMs) never shares a trust boundary with proof checking.
+1. **Isolated Full-Parity Dual-Checker Certificate Boundary (De Bruijn Criterion):**
+   - Untrusted symbolic search (e-graphs, variational calculus, tensors, operators, SDP/SOS finders, LLMs) never shares a trust boundary with proof checking.
    - All derivations emit canonical JSON certificates (`veriphy.cert.v1`) hashed with SHA-256 and checked in an isolated OS subprocess:
-     - **Python kernel (`veriphy_kernel/`):** 100% pure Python 3.12 standard library (zero third-party imports, no `eval`/`exec`/`pickle`).
-     - **Independent Rust kernel (`veriphy-kernel-rs/`):** second independent checker verifying the exact same canonical JSON certificates, cross-checked for parity in CI.
-   - **Pluggable Proof Backends:** `phys-lite` (locally nameless IR, DML rational dimensions $\mathbb{Q}^k$, `Dist` probability monad, filter-based binder congruence, scoped obligation lifting, grounding & parametric invariance linters, inter-theory `Morphism` rules), `cert-arith` (provably outward-rounded `Fraction` intervals, `Fin(16)` CHSH, `Fin(81)` Eberhard/CH, e-variable supermartingales, exact $\mathbb{Q}(\sqrt{d})$ Non-Commutative Sum-of-Squares for Tsirelson's bound), and `lean4` (Lean 4 / Physlib manifest & axiom audit).
-2. **Untrusted Symbolic Engines (`veriphy/engine/`):**
-   - Proof-producing e-graph (`egraph.py`) emitting primitive `phys-lite` proof traces
-   - Symbolic calculus, Euler–Lagrange variational derivatives with lifted IBP obligations `Ω`, & Taylor/Lagrange extraction (`calculus.py`)
-   - Butler–Portugal tensor monomial canonicalizer & Einstein summation checker (`tensors.py`)
-   - Non-commutative operator algebra with commutators, anticommutators, & adjoints (`operators.py`)
-3. **Channel 2 Execution & Sandboxing (`veriphy/solvers.py`, `veriphy/lowering.py`, `veriphy/sandbox.py`):**
-   - Generic symbolic-to-interval, 2nd-order RK4 ODE, and 1D Schrödinger eigenvalue lowering
-   - 4th-order Cartesian Yoshida symplectic 1PN orbit integrator (energy conservation $< 10^{-12}$, step-halving convergence)
-   - Real LIGO GW150914 1.5PN SPA matched filter profiling freely over nuisance chirp mass $M_c$
-   - Zero-import WebAssembly sandbox (`wasm_host.mjs`) + deterministic discrete-simulation runner
-4. **Channel 3 & 4 Empirical Integrity (`veriphy/dag.py`, `veriphy/stats.py`, `veriphy/ledger.py`):**
-   - SHA-256-pinned raw data roots & honestly flagged summary-statistic roots
-   - **Automatic DAG circularity detection** (blocks testing a theory on data reductions that assume that theory!)
-   - Anytime-valid **test supermartingales / e-values** (Ville's inequality) + Elkouss–Wehner non-i.i.d. martingale bounds + composite nuisance-profiled inference
-   - **Forking-Paths Multiplicity Ledger** & **Assumption-Withdrawal Audit (`veriphy audit`)**
-5. **Research Workbench & Tooling:**
-   - Declarative `.phys` language (`veriphy check`, `veriphy run`)
-   - Nuisance-profiled `>5σ` discriminating-experiment finder (`veriphy distinguish`)
-   - SQLite **Formal Knowledge Graph** with Mermaid export (`veriphy graph`)
-   - JSON-RPC 2.0 **LSP server** for `.phys` files (`veriphy lsp`) & interactive **REPL** (`veriphy repl`)
+     - **Python kernel (`veriphy_kernel/`):** 100% pure Python 3.12 standard library (AST-tested: zero third-party imports, zero `eval`/`exec`/`pickle`).
+     - **Full-parity Rust kernel (`veriphy-kernel-rs/`):** independent Rust verifier replaying full locally nameless `phys-lite` terms, **all 15 `cert-arith` verifiers** (including outward-rounded `BigRational` `RInterval` transcendental bounds, $\mathbb{Q}(\sqrt{d})$ NC-SOS, `tensor_poly` + First Bianchi, $\mathbb{Q}[i]$ `nc_operator`, and particle/field `euler_lagrange_poly`), and `lean4` attestations — cross-checked across 30 positive & adversarial parity tests in CI.
+   - **Live Lean 4 Baseline (`lean4_baseline/`):** real zero-`sorry` Lean 4 proofs (`chsh_det_strategy_le_three`, `eberhard_3outcome_le_zero`, `ch_3outcome_le_zero`) built and live-checked via `#print axioms` inside `lean4_adapter.py` on every CI run.
+   - **Formal Metatheory (`docs/METATHEORY.md`):** denotational semantics & soundness proofs for filter-based binder congruence, scoped `Ω` obligation lifting, `Dist` monad non-duplication, structural `InductionNat`, grounding/parametric invariance, and outward-rounded interval arithmetic.
+   - **Hard `Ω` & Logic Gates:** Channel 4 automatically blocks (`BLOCKED_UNRESOLVED_OMEGA` / `BLOCKED_FAILED_LOGIC`) whenever a theorem has undischarged mathematical obligations `Ω` unless explicitly discharged via `discharge_omega` or opted in via `allow_conditional_omega: true`.
+2. **Untrusted Symbolic Engines (`veriphy/engine/`) — Independently Kernel-Checked:**
+   - **Slotted Union-Find E-Graph (`egraph.py`):** hash-consed congruence closure with explicit `?var` metavariables (preserving fixed physical constants `pi`, `c`, `hbar`) and nominal binder alpha-equivalence (`integral`, `sum`, `forall`, `limit`), emitting kernel-verified `phys-lite` traces.
+   - **Multi-Field Relativistic Variational Calculus (`calculus.py`):** particle and relativistic field Euler–Lagrange variation (Klein–Gordon, Maxwell) independently re-differentiated in `veriphy_kernel` (`euler_lagrange_poly`), plus automatic linear EOM → ODE lowering (`solve_linear_eom_for_accel`).
+   - **Butler–Portugal Tensors + Bianchi + Covariant Derivatives (`tensors.py`):** multi-term tensor polynomials, strict Einstein summation checking, First Algebraic Bianchi identity (`R[a,b,c,d] + R[a,c,d,b] + R[a,d,b,c] = 0`) checked in `veriphy_kernel` (`tensor_poly`), plus arbitrary rank `(p, q)` Christoffel covariant derivative expansion.
+   - **Complex $\mathbb{Q}[i]$ + Scalar Ring Operators & BCH (`operators.py`):** `[x, p] = i*hbar`, complex-conjugate adjoints `dag(i*a) = -i*dag(a)`, anticommutators, and Hadamard/Baker–Campbell–Hausdorff `bch(A, B, order)` verified in `veriphy_kernel` (`nc_operator`).
+   - **Automated Peyrl–Parrilo SOS Finder (`sos_finder.py`):** interior-point log-det barrier SDP + exact rational affine projection + exact `Fraction` $LDL^T$ factorization automatically discovering kernel-verified `nc_sos_qext` positivity proofs.
+3. **Channel 2 Execution & Sandboxing (`veriphy/solvers.py`, `veriphy/pde.py`, `veriphy/qft.py`, `veriphy/lowering.py`, `veriphy/sandbox.py`):**
+   - **1D Yee-Grid Maxwell FDTD & 2D Scalar Wave PDE (`pde.py`):** explicit CFL stability `Ω` enforcement, symplectic EM/wave energy conservation, and 2nd-order `dx` vs `dx/2` grid convergence.
+   - **5-Body Symplectic Solar System Gravity (`pde.py`):** 4th-order Cartesian Yoshida integrator for Sun + Mercury + Venus + Earth + Jupiter ($\Delta E/E < 10^{-11}$, $\Delta L/L < 10^{-13}$) isolating both Newtonian planetary precession and the $42.97''/\text{cy}$ 1PN GR anomalous advance from first principles.
+   - **QFT Tree-Level & Multi-Loop Evaluator (`qft.py`):** certified-interval tree-level $e^+e^- \to \mu^+\mu^-$ cross-section (dimensional `[L^2]` & kinematic threshold `Ω` checks) and 0–4-loop QED electron $(g-2)$ tested against Fan et al. (PRL 2023) to 13 decimal places.
+   - **Real LIGO GW150914 1.5PN SPA Matched Filter (`solvers.py`):** nuisance-profiled over chirp mass $M_c$ with causal arrival-time check and Welch PSD convergence check.
+   - **Linear-Memory Fuel-Metered WebAssembly Sandbox (`sandbox.py`, `wasm_host.mjs`):** zero-import Node.js WASM host supporting `Float64Array` linear-memory I/O and deterministic fuel-cap enforcement.
+4. **Channel 3 & 4 Empirical Integrity (`veriphy/dag.py`, `veriphy/data_dsl.py`, `veriphy/stats.py`, `veriphy/ledger.py`):**
+   - SHA-256-pinned raw data roots & honestly flagged summary-statistic roots.
+   - **Pure-AST Declarative `.phys` Data-Reduction Filter DSL (`data_dsl.py`):** zero-`eval` vectorized boolean/arithmetic filters and aggregations directly inside `.phys` `reduce` blocks (reproducing the exact 245 TU Delft 2015 loophole-free trials declaratively!).
+   - **Automatic DAG circularity detection**, anytime-valid **test supermartingales / e-values** (Ville's inequality), Elkouss–Wehner non-i.i.d. martingale bounds, **Forking-Paths Multiplicity Ledger**, and **Assumption-Withdrawal Audit (`veriphy audit`)**.
+5. **Modular `.phys` Language & Workbench (`veriphy/dsl.py`, `veriphy/runner.py`, `veriphy/kg.py`, `veriphy/lsp.py`, `veriphy/repl.py`):**
+   - Cross-file `import "..."`, global operational probe `interpretation <Name> for <Theory>` consistency checking, `discharge_omega`, `veriphy distinguish`, SQLite Formal Knowledge Graph (`veriphy graph`), JSON-RPC 2.0 LSP (`veriphy lsp`), and REPL (`veriphy repl`).
 
 ---
 
-## Included Real-Data & Multi-Domain `.phys` Benchmarks
+## Included Real-Data & Multi-Domain `.phys` Benchmarks (12 Executable Files)
 
-| `.phys` File | Physics & Real Data Tested |
+| `.phys` File | Physics & Real Data Verified |
 | :--- | :--- |
-| [`examples/bell_delft2015.phys`](examples/bell_delft2015.phys) | **Real SHA-256-pinned TU Delft 2015 loophole-free Bell trial archive** (4,746 rows → `n=245, k=196, p=0.0392`, verified `1280 m` spacelike margin `+312.6 ns`), `lean4` Fine's theorem attestation, `Fin(81)` Eberhard/CH, noisy Werner QM, & live `fair_sampling` withdrawal toggle. |
-| [`examples/gw150914_graviton.phys`](examples/gw150914_graviton.phys) | **Real SHA-256-pinned LIGO GWOSC GW150914 H1 & L1 4096 Hz 32s strain data**: GR massless graviton (`net SNR 19.54`, causal lag `7.08 ms < 10.01 ms`) vs. massive gravitons (`m_g = 3×10⁻²² eV/c²` falsified at `14.8σ` after profiling over $M_c$). |
-| [`examples/ppn_mercury_cassini.phys`](examples/ppn_mercury_cassini.phys) | **Beyond-EEP General Relativity**: Newtonian (`1432σ` falsified) vs. GR (`0.02σ` Mercury, `0.91σ` Cassini) vs. Brans–Dicke (`ω=500` falsified at `88σ`, `ω=50000` viable), 4th-order Yoshida symplectic ODE + joint 2D `(γ, β)` & `ω_BD > 39,998` constraint. |
+| [`examples/bell_delft2015.phys`](examples/bell_delft2015.phys) | **Real SHA-256-pinned TU Delft 2015 loophole-free Bell archive** (4,746 rows → `n=245, k=196, p=0.0392`, verified `1280 m` spacelike margin `+312.6 ns`), `lean4` Fine's theorem, `Fin(81)` Eberhard/CH, noisy Werner QM, & `fair_sampling` withdrawal toggle. |
+| [`examples/gw150914_graviton.phys`](examples/gw150914_graviton.phys) | **Real SHA-256-pinned LIGO GWOSC GW150914 H1 & L1 4096 Hz 32s strain**: GR massless graviton (`net SNR 19.54`, lag `7.08 ms < 10.01 ms`) vs. massive gravitons (`m_g = 3×10⁻²² eV/c²` falsified at `14.8σ` profiled over $M_c$). |
+| [`examples/ppn_mercury_cassini.phys`](examples/ppn_mercury_cassini.phys) | **Beyond-EEP General Relativity**: Newtonian (`1432σ` falsified) vs. GR (`0.02σ` Mercury, `0.91σ` Cassini) vs. Brans–Dicke (`ω=500` falsified at `88σ`, `ω=50000` viable), 4th-order Yoshida symplectic ODE + joint 2D `(γ, β)` & `ω_BD > 39,998` bound. |
 | [`examples/hydrogen_spectroscopy.phys`](examples/hydrogen_spectroscopy.phys) | **Nested Theory Ladder**: Schrödinger passes Balmer/Lyman (`5/27`), fails fine structure (`9.9e5σ`); Dirac fails Lamb shift (`1.0e5σ`); QED passes both (`0.00σ`). |
-| [`examples/sr_muon_morphism.phys`](examples/sr_muon_morphism.phys) | **CERN Bailey 1977 Muon Storage Ring (`γ=29.33`)**: Galilean falsified (`1566σ`), SR consistent (`0.9σ`), plus kernel-verified **`morphism SR_reduces_to_Galilean`** certifying Lagrange remainders on `|v/c| <= 0.01`. |
-| [`examples/redshift_eep.phys`](examples/redshift_eep.phys) & [`examples/toe_causal_toy.phys`](examples/toe_causal_toy.phys) | **Weak-Field Redshift + Rival ToE**: Pound–Snider 1965 & Galileo 5/6 (live circularity blocking on IGS standard orbit product!) + pre-geometric `DiscreteCausalToy` flagged `CONDITIONAL(1C)` and falsified (`2015σ`). |
-| [`examples/harmonic_oscillator_general.phys`](examples/harmonic_oscillator_general.phys) | **Zero-Python General `.phys` Physics**: dimensional checking, e-graph `calc`, symbolic Euler–Lagrange + lifted IBP `Ω`, Butler–Portugal `g[mu,nu]*F[^mu,^nu]=0`, ladder commutator `[a†a, a†]=a†`, lowered to generic RK4 ODE & 1D Schrödinger eigenvalue solvers. |
+| [`examples/sr_muon_morphism.phys`](examples/sr_muon_morphism.phys) | **CERN Bailey 1977 Muon Storage Ring (`γ=29.33`)**: Galilean falsified (`1566σ`), SR consistent (`0.9σ`), plus kernel-verified **`morphism SR_reduces_to_Galilean`**. |
+| [`examples/redshift_eep.phys`](examples/redshift_eep.phys) & [`examples/toe_causal_toy.phys`](examples/toe_causal_toy.phys) | **Weak-Field Redshift + Rival ToE**: Pound–Snider 1965 & Galileo 5/6 (live circularity blocking on IGS orbit product!) + pre-geometric `DiscreteCausalToy` flagged `CONDITIONAL(1C)` and falsified (`2015σ`). |
+| [`examples/harmonic_oscillator_general.phys`](examples/harmonic_oscillator_general.phys) | **Zero-Python General `.phys` Physics**: dimensional analysis, e-graph `calc`, kernel-verified Euler–Lagrange + Hard `Ω` discharge + automatic EOM→ODE lowering, kernel-verified `g[mu,nu]*F[^mu,^nu]=0`, kernel-verified `[a†a, a†]=a†`, & 1D Schrödinger eigenvalue solver. |
 | [`examples/tsirelson_nc_sos.phys`](examples/tsirelson_nc_sos.phys) | **Tsirelson's Bound (`S ≤ 2√2`)**: dimension-independent quantum bound machine-checked via exact $\mathbb{Q}(\sqrt{2})$ Non-Commutative Sum-of-Squares in both Python and Rust kernels. |
+| [`examples/maxwell_field_theory.phys`](examples/maxwell_field_theory.phys) | **Relativistic Field Theory & PDEs**: kernel-verified Klein–Gordon & 1+1D Maxwell field EOMs (`euler_lagrange_field`), kernel-verified First Algebraic Bianchi identity (`tensor_poly`), 1D Yee-grid Maxwell FDTD (`v/c` order-2 convergence), & 2D Wave PDE. |
+| [`examples/qed_g_minus_2.phys`](examples/qed_g_minus_2.phys) | **Complex Operators, Auto-SOS, & QED `(g-2)`**: kernel-verified `[x^2, p] = 2*i*hbar*x` & BCH lemma (`nc_operator`), automated Peyrl–Parrilo SOS discovery (`auto_sos`), 0/1/2/4-loop QED electron `a_e` vs. Fan et al. PRL 2023 (`0.00σ` at 4-loop+SM!), & tree-level $e^+e^- \to \mu^+\mu^-$. |
+| [`examples/nbody_mercury_first_principles.phys`](examples/nbody_mercury_first_principles.phys) | **Modular `import`, Global `interpretation`, 5-Body N-Body & Declarative Filter**: imports `ppn_mercury_cassini.phys`, enforces global `GR_SolarSystem_Probes`, runs 5-body Sun+Mercury+Venus+Earth+Jupiter symplectic gravity (`0.04σ`), & reproduces `n=245` Delft 2015 trials purely declaratively! |
 
 ---
 
@@ -69,46 +72,39 @@ Postulates (Δ) + Conjectures (C) + Library Axioms (Λ)
 ```bash
 pip install -e .
 
-# Run full multi-domain verification suite (real Delft 2015 + real LIGO GW150914 + GR/QED/SR/ToE)
+# Run full multi-domain verification suite
 python -m veriphy.cli demo
 
 # Dynamically compile, kernel-verify, and execute any .phys file
+python -m veriphy.cli run examples/maxwell_field_theory.phys -v
+python -m veriphy.cli run examples/qed_g_minus_2.phys -v
+python -m veriphy.cli run examples/nbody_mercury_first_principles.phys -v
 python -m veriphy.cli run examples/gw150914_graviton.phys -v
-python -m veriphy.cli run examples/ppn_mercury_cassini.phys -v
-python -m veriphy.cli run examples/harmonic_oscillator_general.phys -v
-python -m veriphy.cli run examples/tsirelson_nc_sos.phys -v
 
-# Trace which formal & empirical claims survive or break if an assumption is withdrawn
+# Run assumption-withdrawal audit & >5σ discriminating-experiment finder
 python -m veriphy.cli audit --withdraw fair_sampling
-
-# Find >5σ nuisance-profiled discriminating experiments between rival theories
 python -m veriphy.cli distinguish GR MassiveGraviton
-python -m veriphy.cli distinguish GR BransDicke
 
-# Build & query the SQLite Formal Knowledge Graph (with Mermaid export)
-python -m veriphy.cli graph --depends-on locality --mermaid
-
-# Interactive derivation & verification REPL / Language Server
-python -m veriphy.cli repl
-python -m veriphy.cli lsp
-
-# Run full test suite
+# Run full pytest suite
 python -m pytest -v
 ```
 
-### Independent Rust Kernel Checker
+### Independent Rust Kernel & Live Lean 4 Verification
 ```bash
-cd veriphy-kernel-rs
-cargo test
-cargo build --release
-cd ..
+# Rust full-parity dual-checker (all 15 cert-arith + phys-lite + lean4)
+cd veriphy-kernel-rs && cargo test && cargo build --release && cd ..
 python scripts/cross_check_kernels.py veriphy-kernel-rs/target/release/veriphy-kernel-rs
+
+# Live Lean 4 baseline (zero sorry, #print axioms audited)
+cd lean4_baseline && lake build && cd ..
+python scripts/verify_lean4_live.py
 ```
 
 ---
 
 ## Documentation
-See [`docs/SPEC.md`](docs/SPEC.md) for the complete formal specification of the locally nameless IR, locality filter table, 4-bucket logic provenance (`Δ/C/Ω/Λ`), certificate schema, and Experiment DAG semantics.
+- [`docs/SPEC.md`](docs/SPEC.md) — Formal specification of the IR, locality filters, 4-bucket logic provenance (`Δ/C/Ω/Λ`), certificate schema, and Experiment DAG semantics.
+- [`docs/METATHEORY.md`](docs/METATHEORY.md) — Denotational semantics & soundness theorems for the `veriphy_kernel` proof rules and outward-rounded interval arithmetic.
 
 ## License
 MIT

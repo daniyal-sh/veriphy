@@ -39,7 +39,10 @@ experiment Oscillator_Benchmarks {
 
 bridge Classical_Harmonic_ODE : GeneralHarmonicPhysics -> Oscillator_Benchmarks.unit_oscillator {
   using harmonic_eom
-  test symbolic_ode(accel="-q", energy="0.5*qdot^2 + 0.5*q^2", observed_period=6.283185, sigma=0.005, t_end=20.0)
+  discharge_omega {
+    omega_ibp_boundary_q: "Fixed Dirichlet endpoint variations delta_q(t0) = delta_q(t1) = 0"
+  }
+  test symbolic_ode(from_eom=true, params={m: 1, k: 1}, energy="0.5*qdot^2 + 0.5*q^2", observed_period=6.283185, sigma=0.005, t_end=20.0)
 }
 
 bridge Quantum_Harmonic_1D : GeneralHarmonicPhysics -> Oscillator_Benchmarks.unit_oscillator {

@@ -979,6 +979,405 @@ def verify_generic_interval_eval(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def verify_tensor_poly_cert(payload: dict[str, Any]) -> dict[str, Any]:
+    """Independent trusted-kernel verifier for multi-term tensor polynomial identities.
+
+    Checks:
+      1. Strict Einstein summation (each dummy index appears once upper, once lower; never >= 3 times).
+      2. Exact slot symmetries (`symmetric`, `antisymmetric`, `riemann`) + optional
+         first algebraic Bianchi identity `R[a,b,c,d] + R[a,c,d,b] + R[a,d,b,c] = 0`.
+      3. Exact Fraction cancellation proving `LHS_poly - RHS_poly == 0`!
+    """
+    sym_table: dict[str, tuple[int, str]] = {
+        "g": (2, "symmetric"),
+        "eta": (2, "symmetric"),
+        "T": (2, "symmetric"),
+        "F": (2, "antisymmetric"),
+        "eps": (3, "antisymmetric"),
+        "R": (4, "riemann"),
+    }
+    for name, cfg in payload.get("symmetries", {}).items():
+        sym_table[str(name)] = (int(cfg["rank"]), str(cfg["kind"]))
+
+    def _slot_variants(tname: str, slots: list[tuple[str, bool]]) -> list[tuple[int, tuple[tuple[str, bool], ...]]]:
+        info = sym_table.get(tname)
+        if info is None or info[1] == "none":
+            return [(1, tuple(slots))]
+        rank, kind = info
+        if len(slots) != rank:
+            raise ArithCertError(f"Tensor '{tname}' expects rank {rank}, got {len(slots)}")
+        if kind == "symmetric":
+            return [(1, p) for p in itertools.permutations(slots)]
+        if kind == "antisymmetric":
+            out = []
+            n = len(slots)
+            for perm_i in itertools.permutations(range(n)):
+                inv = sum(1 for a in range(n) for b in range(a + 1, n) if perm_i[a] > perm_i[b])
+                out.append((-1 if inv % 2 == 1 else 1, tuple(slots[k] for k in perm_i)))
+            return out
+        if kind == "riemann":
+            a, b, c, d = slots
+            return [
+                (1, (a, b, c, d)), (-1, (b, a, c, d)), (-1, (a, b, d, c)), (1, (b, a, d, c)),
+                (1, (c, d, a, b)), (-1, (d, c, a, b)), (-1, (c, d, b, a)), (1, (d, c, b, a)),
+            ]
+        raise ArithCertError(f"Unknown tensor symmetry kind: {kind}")
+
+    def _canon_term(factors: list[dict[str, Any]]) -> tuple[int, tuple[Any, ...]]:
+        # Validate Einstein indices
+        counts: dict[str, list[bool]] = {}
+        parsed: list[tuple[str, list[tuple[str, bool]]]] = []
+        for f in factors:
+            tname = str(f["name"])
+            slots = [(str(s["name"]), bool(s.get("upper", False))) for s in f["indices"]]
+            for iname, up in slots:
+                counts.setdefault(iname, []).append(up)
+            parsed.append((tname, slots))
+        dummy = set()
+        for iname, pos_list in counts.items():
+            if len(pos_list) == 2:
+                if pos_list[0] == pos_list[1]:
+                    raise ArithCertError(f"Invalid Einstein contraction on '{iname}': same variance")
+                dummy.add(iname)
+            elif len(pos_list) > 2:
+                raise ArithCertError(f"Invalid Einstein index '{iname}': appears {len(pos_list)} times")
+
+        per_factor = [[(s, (tname, idx_t)) for s, idx_t in _slot_variants(tname, sl)] for tname, sl in parsed]
+        seen_signs: dict[tuple[Any, ...], set[int]] = {}
+        best: tuple[Any, ...] | None = None
+        best_sign = 1
+
+        for fperm in itertools.permutations(range(len(parsed))):
+            ordered = [per_factor[i] for i in fperm]
+            for combo in itertools.product(*ordered):
+                sign = 1
+                ren: dict[str, str] = {}
+                canon_factors = []
+                for s, (tn, sl) in combo:
+                    sign *= s
+                    new_sl = []
+                    for nm, up in sl:
+                        if nm in dummy:
+                            if nm not in ren:
+                                ren[nm] = f"_d{len(ren)}"
+                            new_sl.append((ren[nm], up))
+                        else:
+                            new_sl.append((nm, up))
+                    canon_factors.append((tn, tuple(new_sl)))
+                key = tuple(canon_factors)
+                seen_signs.setdefault(key, set()).add(sign)
+                if len(seen_signs[key]) == 2:
+                    return 0, ()
+                if best is None or key < best:
+                    best = key
+                    best_sign = sign
+        return best_sign, best if best is not None else ()
+
+    poly: dict[tuple[Any, ...], Fraction] = {}
+
+    def _add_side(terms: list[dict[str, Any]], sign_mult: int) -> None:
+        for t in terms:
+            c = parse_fraction(t.get("coeff", 1)) * sign_mult
+            if c == 0:
+                continue
+            factors = t.get("factors", [])
+            if not factors:
+                poly[()] = poly.get((), Fraction(0)) + c
+                continue
+            s, key = _canon_term(factors)
+            if s == 0:
+                continue
+            poly[key] = poly.get(key, Fraction(0)) + c * s
+            if poly[key] == 0:
+                del poly[key]
+
+    _add_side(payload.get("lhs_terms", []), +1)
+    _add_side(payload.get("rhs_terms", []), -1)
+
+    # First Algebraic Bianchi Identity reduction for single-Riemann terms if enabled:
+    # R[a,b,c,d] + R[a,c,d,b] + R[a,d,b,c] = 0
+    if payload.get("use_bianchi", True) and poly:
+        # Express any remaining single-Riemann linear combination in a Hall/Young basis:
+        # for each 4-tuple of free indices {a<b<c<d}, replace R[a,d,b,c] = -(R[a,b,c,d] + R[a,c,d,b])
+        reduced: dict[tuple[Any, ...], Fraction] = {}
+        for key, coeff in list(poly.items()):
+            if len(key) == 1 and sym_table.get(key[0][0], (0, ""))[1] == "riemann":
+                tn, sl = key[0]
+                a, b, c, d = sl
+                # Canonical order of the 4 slots; if `sl` is the 3rd cyclic term (a, d, b, c) where a is min and d is max
+                # Actually: for any 4 distinct slots with minimum m = min(sl), there are 3 cyclic orbits:
+                #   (m, x, y, z) where x < y < z:
+                #     1: (m, x, y, z)
+                #     2: (m, y, z, x)
+                #     3: (m, z, x, y) -> rewrite using Bianchi: -(1) - (2)!
+                # Wait: because of pair symmetry + antisymmetry, any Riemann slot tuple can be normalized so
+                # the smallest slot is in position 0 (already done by `best`!), so a <= b, c, d!
+                # Check if b > c and b > d (wait: if a is min, the 3 canonical orientations have second index b in {s1, s2, s3}):
+                others = sorted([b, c, d])
+                if len(set([a, b, c, d])) == 4 and a == min(a, b, c, d) and b == others[2]:
+                    # Rewrite R[a, s3, s1, s2] = -R[a, s1, s2, s3] - R[a, s2, s3, s1]
+                    # Wait: check sign! R[a,b,c,d] + R[a,c,d,b] + R[a,d,b,c] = 0!
+                    # Let x=b, y=c, z=d -> R[a,x,y,z] = -R[a,y,z,x] - R[a,z,x,y]!
+                    s1, k1 = _canon_term([{"name": tn, "indices": [{"name": u[0], "upper": u[1]} for u in (a, c, d, b)]}])
+                    s2, k2 = _canon_term([{"name": tn, "indices": [{"name": u[0], "upper": u[1]} for u in (a, d, b, c)]}])
+                    for sk, kk in ((-s1, k1), (-s2, k2)):
+                        if sk != 0:
+                            reduced[kk] = reduced.get(kk, Fraction(0)) + coeff * sk
+                    continue
+            reduced[key] = reduced.get(key, Fraction(0)) + coeff
+        poly = {k: v for k, v in reduced.items() if v != 0}
+
+    if poly:
+        raise ArithCertError(f"Tensor polynomial identity mismatch: non-zero residual with {len(poly)} term(s)")
+
+    return {
+        "verified": True,
+        "einstein_indices_valid": True,
+        "bianchi_enabled": bool(payload.get("use_bianchi", True)),
+    }
+
+
+def verify_nc_operator_cert(payload: dict[str, Any]) -> dict[str, Any]:
+    """Independent trusted-kernel verifier for non-commutative operator identities over Q[i] + scalar ring!
+
+    Each term has:
+      - `re`: Fraction (real part), `im`: Fraction (imaginary part — supports `[x, p] = i * hbar`!)
+      - `scalars`: list[str] (commutative symbolic scalars like `["hbar"]`, `["m", "omega"]`)
+      - `word`: list[str] (non-commutative operator word like `["a†", "a"]`)
+    """
+    rels: dict[tuple[str, str], tuple[int, list[tuple[Fraction, Fraction, tuple[str, ...], tuple[str, ...]]]]] = {}
+    for r in payload.get("relations", []):
+        u, v = str(r["left"]), str(r["right"])
+        sign = int(r.get("sign", 1))
+        rhs_list = []
+        for t in r.get("rhs", []):
+            rhs_list.append((
+                parse_fraction(t.get("re", 0)),
+                parse_fraction(t.get("im", 0)),
+                tuple(sorted(str(s) for s in t.get("scalars", []))),
+                tuple(str(w) for w in t.get("word", [])),
+            ))
+        rels[(u, v)] = (sign, rhs_list)
+
+    idemp = set(str(s) for s in payload.get("idempotent_ops", []))
+    nilp = set(str(s) for s in payload.get("nilpotent_ops", []))
+
+    # Polynomial map: (sorted_scalars, op_word) -> (re: Fraction, im: Fraction)
+    def _cadd(a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction]) -> tuple[Fraction, Fraction]:
+        return (a[0] + b[0], a[1] + b[1])
+
+    def _cmul(a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction]) -> tuple[Fraction, Fraction]:
+        return (a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0])
+
+    def _parse_poly(terms: list[dict[str, Any]]) -> dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[Fraction, Fraction]]:
+        out: dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[Fraction, Fraction]] = {}
+        for t in terms:
+            re_v = parse_fraction(t.get("re", 0))
+            im_v = parse_fraction(t.get("im", 0))
+            if re_v == 0 and im_v == 0:
+                continue
+            sc = tuple(sorted(str(s) for s in t.get("scalars", [])))
+            wd = tuple(str(w) for w in t.get("word", []))
+            k = (sc, wd)
+            nv = _cadd(out.get(k, (Fraction(0), Fraction(0))), (re_v, im_v))
+            if nv == (Fraction(0), Fraction(0)):
+                out.pop(k, None)
+            else:
+                out[k] = nv
+        return out
+
+    def _normalize(poly: dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[Fraction, Fraction]]) -> dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[Fraction, Fraction]]:
+        cur = dict(poly)
+        for _ in range(2500):
+            changed = False
+            nxt: dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[Fraction, Fraction]] = {}
+
+            def _add(sc: tuple[str, ...], wd: tuple[str, ...], val: tuple[Fraction, Fraction]) -> None:
+                k = (sc, wd)
+                nv = _cadd(nxt.get(k, (Fraction(0), Fraction(0))), val)
+                if nv == (Fraction(0), Fraction(0)):
+                    nxt.pop(k, None)
+                else:
+                    nxt[k] = nv
+
+            for (sc, wd), val in cur.items():
+                rewritten = False
+                for i in range(len(wd) - 1):
+                    a, b = wd[i], wd[i + 1]
+                    if a == b and a in idemp:
+                        _add(sc, wd[:i] + wd[i + 2 :], val)
+                        rewritten = True
+                        changed = True
+                        break
+                    if a == b and a in nilp:
+                        rewritten = True
+                        changed = True
+                        break
+                    if (a, b) in rels:
+                        sign, rhs_list = rels[(a, b)]
+                        pre, suf = wd[:i], wd[i + 2 :]
+                        _add(sc, pre + (b, a) + suf, (val[0] * sign, val[1] * sign))
+                        for r_re, r_im, r_sc, r_wd in rhs_list:
+                            merged_sc = tuple(sorted(sc + r_sc))
+                            _add(merged_sc, pre + r_wd + suf, _cmul(val, (r_re, r_im)))
+                        rewritten = True
+                        changed = True
+                        break
+                if not rewritten:
+                    _add(sc, wd, val)
+            cur = nxt
+            if not changed:
+                break
+        return cur
+
+    nl = _normalize(_parse_poly(payload.get("lhs_terms", [])))
+    nr = _normalize(_parse_poly(payload.get("rhs_terms", [])))
+    if nl != nr:
+        raise ArithCertError(f"Non-commutative operator identity mismatch over Q[i]: LHS={nl} != RHS={nr}")
+
+    return {
+        "verified": True,
+        "field": "Q[i] + commutative scalar ring",
+        "normal_form_terms": len(nl),
+    }
+
+
+def verify_euler_lagrange_cert(payload: dict[str, Any]) -> dict[str, Any]:
+    """Independent trusted-kernel verifier for symbolic differentiation & Euler-Lagrange EOMs!
+
+    Directly differentiates the canonical polynomial/rational Lagrangian AST inside the
+    trusted kernel (zero trust on the untrusted `veriphy/engine/calculus.py`!) and verifies
+    exact polynomial equality with the claimed EOM!
+    Supports BOTH point-particle `d/dt(∂L/∂qdot) - ∂L/∂q` AND multi-field relativistic
+    `sum_mu ∂_mu(∂L/∂(d_mu_phi)) - ∂L/∂phi`!
+    """
+    # Exact multivariate rational polynomial ring Q[vars] for zero-ambiguity canonical equality!
+    # Monomial = tuple of (var_name, positive_int_exp) sorted by var_name.
+    Poly = dict[tuple[tuple[str, int], ...], Fraction]
+
+    def p_add(a: Poly, b: Poly, mult: int = 1) -> Poly:
+        out = dict(a)
+        for m, c in b.items():
+            nv = out.get(m, Fraction(0)) + c * mult
+            if nv == 0:
+                out.pop(m, None)
+            else:
+                out[m] = nv
+        return out
+
+    def p_mul(a: Poly, b: Poly) -> Poly:
+        out: Poly = {}
+        for ma, ca in a.items():
+            for mb, cb in b.items():
+                exps = dict(ma)
+                for v, e in mb:
+                    exps[v] = exps.get(v, 0) + e
+                key = tuple(sorted((v, e) for v, e in exps.items() if e != 0))
+                nv = out.get(key, Fraction(0)) + ca * cb
+                if nv == 0:
+                    out.pop(key, None)
+                else:
+                    out[key] = nv
+        return out
+
+    def p_diff(a: Poly, var: str) -> Poly:
+        out: Poly = {}
+        for m, c in a.items():
+            exps = dict(m)
+            e = exps.get(var, 0)
+            if e == 0:
+                continue
+            if e == 1:
+                del exps[var]
+            else:
+                exps[var] = e - 1
+            key = tuple(sorted(exps.items()))
+            nv = out.get(key, Fraction(0)) + c * e
+            if nv == 0:
+                out.pop(key, None)
+            else:
+                out[key] = nv
+        return out
+
+    def ast_to_poly(node: dict[str, Any]) -> Poly:
+        op = str(node["op"])
+        if op == "num":
+            v = parse_fraction(node["val"])
+            return {(): v} if v != 0 else {}
+        if op == "var":
+            return {((str(node["name"]), 1),): Fraction(1)}
+        if op == "neg":
+            return {m: -c for m, c in ast_to_poly(node["a"]).items()}
+        if op == "add":
+            return p_add(ast_to_poly(node["a"]), ast_to_poly(node["b"]), +1)
+        if op == "sub":
+            return p_add(ast_to_poly(node["a"]), ast_to_poly(node["b"]), -1)
+        if op == "mul":
+            return p_mul(ast_to_poly(node["a"]), ast_to_poly(node["b"]))
+        if op == "div":
+            den = ast_to_poly(node["b"])
+            if list(den.keys()) != [()]:
+                raise ArithCertError("Kernel polynomial E-L verifier requires constant rational divisor")
+            c = den[()]
+            if c == 0:
+                raise ArithCertError("Division by zero in Lagrangian")
+            return {m: v / c for m, v in ast_to_poly(node["a"]).items()}
+        if op == "pow":
+            exp = parse_fraction(node["exp"])
+            if exp.denominator != 1 or exp.numerator < 0:
+                raise ArithCertError(f"Kernel polynomial E-L verifier requires non-negative integer power, got {exp}")
+            res: Poly = {(): Fraction(1)}
+            base = ast_to_poly(node["a"])
+            for _ in range(exp.numerator):
+                res = p_mul(res, base)
+            return res
+        raise ArithCertError(f"Unsupported op in Euler-Lagrange AST: {op}")
+
+    lag_poly = ast_to_poly(payload["lagrangian"])
+    claimed_eom = ast_to_poly(payload["claimed_eom"])
+    mode = str(payload.get("mode", "particle"))
+
+    if mode == "particle":
+        q = str(payload["q"])
+        qdot = str(payload["qdot"])
+        qddot = str(payload["qddot"])
+        dL_dq = p_diff(lag_poly, q)
+        p = p_diff(lag_poly, qdot)
+        # d/dt p(q, qdot) = (∂p/∂q)*qdot + (∂p/∂qdot)*qddot
+        dt_p = p_add(
+            p_mul(p_diff(p, q), {((qdot, 1),): Fraction(1)}),
+            p_mul(p_diff(p, qdot), {((qddot, 1),): Fraction(1)}),
+        )
+        derived = p_add(dt_p, dL_dq, -1)
+    elif mode == "field":
+        # Multi-field relativistic E-L: sum_k d_{coord_k}(∂L/∂(d_phi_k)) - ∂L/∂phi
+        # Each coordinate derivative spec gives: {"d_phi": "d_0_phi", "dd_phi": "d2_0_phi", ...}
+        # or linear map `deriv_subs` mapping var -> d_mu(var) for each index mu!
+        phi = str(payload["field"])
+        dL_dphi = p_diff(lag_poly, phi)
+        div_pi: Poly = {}
+        for slot in payload["deriv_slots"]:
+            dvar = str(slot["d_var"])
+            pi_k = p_diff(lag_poly, dvar)
+            # Apply chain-rule ∂_mu(pi_k) using declared derivative symbols `chain_map` (e.g. d_0_phi -> dd_00_phi)
+            cmap: dict[str, str] = {str(k): str(v) for k, v in slot["chain_map"].items()}
+            for src_v, dst_dv in cmap.items():
+                term = p_mul(p_diff(pi_k, src_v), {((dst_dv, 1),): Fraction(1)})
+                div_pi = p_add(div_pi, term, +1)
+        derived = p_add(div_pi, dL_dphi, -1)
+    else:
+        raise ArithCertError(f"Unknown Euler-Lagrange mode: {mode}")
+
+    if derived != claimed_eom:
+        raise ArithCertError(f"Euler-Lagrange kernel verification failed: derived {derived} != claimed {claimed_eom}")
+
+    return {
+        "verified": True,
+        "mode": mode,
+        "eom_monomials": len(derived),
+    }
+
+
 ARITH_DISPATCH = {
     "chsh_fin16": verify_chsh_fin16_bound,
     "eberhard_fin81": verify_eberhard_fin81_bound,
@@ -992,6 +1391,9 @@ ARITH_DISPATCH = {
     "gw_dispersion_phase_bound": verify_gw_dispersion_phase_bound,
     "nc_sos_qext": verify_nc_sos_certificate,
     "generic_interval_eval": verify_generic_interval_eval,
+    "tensor_poly": verify_tensor_poly_cert,
+    "nc_operator": verify_nc_operator_cert,
+    "euler_lagrange_poly": verify_euler_lagrange_cert,
 }
 
 

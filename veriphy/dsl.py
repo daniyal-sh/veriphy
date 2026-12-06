@@ -122,13 +122,25 @@ class ExperimentDecl:
 
 
 @dataclass
+class InterpretationDecl:
+    """Global operational probe interpretation mapping a Theory's abstract terms to physical observables."""
+
+    name: str
+    theory_name: str
+    bindings: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class BridgeDecl:
     name: str
     theory_name: str
     experiment_name: str
     reduction_name: str
     using_claims: list[str] = field(default_factory=list)
+    using_interpretation: str | None = None
     operating_box: dict[str, tuple[str, str]] = field(default_factory=dict)
+    discharge_omega: dict[str, Any] = field(default_factory=dict)
+    allow_conditional_omega: bool = False
     predictions: dict[str, str] = field(default_factory=dict)
     test_method: str = ""
     test_args: dict[str, Any] = field(default_factory=dict)
@@ -150,8 +162,10 @@ class MorphismDecl:
 class PhysModule:
     source_path: str
     source_sha256: str
+    imports: list[str] = field(default_factory=list)
     theories: list[TheoryDecl] = field(default_factory=list)
     experiments: list[ExperimentDecl] = field(default_factory=list)
+    interpretations: list[InterpretationDecl] = field(default_factory=list)
     bridges: list[BridgeDecl] = field(default_factory=list)
     morphisms: list[MorphismDecl] = field(default_factory=list)
 
@@ -159,8 +173,10 @@ class PhysModule:
         return {
             "source_path": self.source_path,
             "source_sha256": self.source_sha256,
+            "imports": list(self.imports),
             "theories": [t.__dict__ for t in self.theories],
             "experiments": [e.__dict__ for e in self.experiments],
+            "interpretations": [i.__dict__ for i in self.interpretations],
             "bridges": [b.__dict__ for b in self.bridges],
             "morphisms": [m.__dict__ for m in self.morphisms],
         }
@@ -292,10 +308,15 @@ class Parser:
         mod = PhysModule(source_path=source_path, source_sha256=source_sha256)
         while self.peek().kind != "EOF":
             kw = self.expect("IDENT").value
-            if kw == "theory":
+            if kw == "import":
+                mod.imports.append(self.expect("STRING").value)
+                self.match_sym(";")
+            elif kw == "theory":
                 mod.theories.append(self.parse_theory())
             elif kw == "experiment":
                 mod.experiments.append(self.parse_experiment())
+            elif kw == "interpretation":
+                mod.interpretations.append(self.parse_interpretation())
             elif kw == "bridge":
                 mod.bridges.append(self.parse_bridge())
             elif kw == "morphism":
@@ -304,6 +325,13 @@ class Parser:
                 tok = self.peek()
                 raise DSLParseError(f"Unknown top-level keyword '{kw}' near line {tok.line}")
         return mod
+
+    def parse_interpretation(self) -> InterpretationDecl:
+        name = self.expect("IDENT").value
+        self.expect("IDENT", "for")
+        theory_name = self.expect("IDENT").value
+        bindings = self.parse_kv_block()
+        return InterpretationDecl(name=name, theory_name=theory_name, bindings=bindings)
 
     def parse_morphism(self) -> MorphismDecl:
         name = self.expect("IDENT").value
@@ -454,11 +482,19 @@ class Parser:
             kw = self.expect("IDENT").value
             if kw == "using":
                 br.using_claims.append(self.expect("IDENT").value)
+            elif kw == "using_interpretation":
+                br.using_interpretation = self.expect("IDENT").value
             elif kw == "operating_box":
                 box_kv = self.parse_kv_block()
                 for k, v in box_kv.items():
                     if isinstance(v, list) and len(v) == 2:
                         br.operating_box[k] = (str(v[0]), str(v[1]))
+            elif kw == "discharge_omega":
+                br.discharge_omega.update(self.parse_kv_block())
+            elif kw == "allow_conditional_omega":
+                self.match_sym(":")
+                self.match_sym("=")
+                br.allow_conditional_omega = bool(self.parse_value())
             elif kw == "predict":
                 obs = self.expect("IDENT").value
                 self.expect("SYMBOL", "=")

@@ -31,6 +31,7 @@ from veriphy.dag import (
 from veriphy.dsl import (
     BridgeDecl,
     ExperimentDecl,
+    InterpretationDecl,
     MorphismDecl,
     PhysModule,
     TheoryDecl,
@@ -291,7 +292,7 @@ def compile_derivation_cert(theory: TheoryDecl, deriv: dict[str, Any]) -> dict[s
         obs_const = "TsirelsonBound"
 
     elif strategy == "euler_lagrange":
-        from veriphy.engine.calculus import euler_lagrange
+        from veriphy.engine.calculus import build_particle_el_kernel_payload, euler_lagrange
         from veriphy.expr_lang import format_mexpr, infer_dim, parse_dim_expr, parse_math_expr
 
         lag_str = str(args["L"])
@@ -304,16 +305,20 @@ def compile_derivation_cert(theory: TheoryDecl, deriv: dict[str, Any]) -> dict[s
         if dim_env:
             infer_dim(lag_ast, dim_env)
         el = euler_lagrange(lag_ast, q=q_name, qdot=qdot_name, qddot=qddot_name)
+        t_dimless = ty_qty(Dim.dimensionless())
+        # Independently verify Euler-Lagrange differentiation inside trusted kernel (`euler_lagrange_poly`)!
+        el_payload = build_particle_el_kernel_payload(el)
         steps.append(
             {
                 "id": "el_variation",
-                "rule": "Combine",
+                "rule": "ArithStep",
                 "depends_on": dep_ids,
-                "statement": f"Euler-Lagrange EOM from L={lag_str}: {format_mexpr(el.eom_lhs)} = 0",
+                "lhs": const("EulerLagrangeEOM", t_dimless).to_dict(),
+                "statement": f"Kernel-verified Euler-Lagrange EOM from L={lag_str}: {format_mexpr(el.eom_lhs)} = 0",
+                "arith_payload": el_payload,
             }
         )
         # Emit explicit scoped Ω obligations from integration by parts!
-        t_dimless = ty_qty(Dim.dimensionless())
         el_rules = [
             {
                 "id": "ibp_variational_boundary",
@@ -355,66 +360,138 @@ def compile_derivation_cert(theory: TheoryDecl, deriv: dict[str, Any]) -> dict[s
             },
         }
 
+    elif strategy == "euler_lagrange_field":
+        from veriphy.engine.calculus import euler_lagrange_field
+        from veriphy.expr_lang import format_mexpr, parse_math_expr
+
+        lag_str = str(args["L"])
+        field_name = str(args.get("field", "phi"))
+        lag_ast = parse_math_expr(lag_str)
+        deriv_slots: list[dict[str, Any]] = []
+        if "deriv_map" in args and isinstance(args["deriv_map"], dict):
+            for d_var, cmap in args["deriv_map"].items():
+                deriv_slots.append({"d_var": str(d_var), "chain_map": {str(k): str(v) for k, v in cmap.items()}})
+        else:
+            coords = [str(c) for c in args.get("coords", ["0", "1"])]
+            for c in coords:
+                dv = f"d{c}_{field_name}"
+                ddv = f"dd{c}{c}_{field_name}"
+                deriv_slots.append({"d_var": dv, "chain_map": {dv: ddv}})
+
+        fel = euler_lagrange_field(lag_ast, field_name=field_name, deriv_slots=deriv_slots)
+        t_dimless = ty_qty(Dim.dimensionless())
+        steps.append(
+            {
+                "id": "field_el_variation",
+                "rule": "ArithStep",
+                "depends_on": dep_ids,
+                "lhs": const("FieldEulerLagrangeEOM", t_dimless).to_dict(),
+                "statement": f"Kernel-verified Field E-L EOM for {field_name}: {format_mexpr(fel.eom_lhs)} = 0",
+                "arith_payload": fel.kernel_arith_payload,
+            }
+        )
+        el_rules = [
+            {
+                "id": "field_divergence_boundary",
+                "lhs": const("FieldActionVariation", t_dimless).to_dict(),
+                "rhs": const("FieldEulerLagrangeEOM", t_dimless).to_dict(),
+                "side_condition": fel.obligations_omega[0]["statement"],
+                "side_condition_vars": [],
+                "provenance_status": "imported-proven",
+                "description": "4D spacetime divergence theorem vanishing boundary variation",
+            }
+        ]
+        steps.append(
+            {
+                "id": "field_el_boundary",
+                "rule": "ApplyCond",
+                "rule_id": "field_divergence_boundary",
+                "subst": {},
+                "obligation_id": fel.obligations_omega[0]["id"],
+            }
+        )
+        steps.append(
+            {
+                "id": "conclusion",
+                "rule": "Combine",
+                "depends_on": ["field_el_variation", "field_el_boundary"],
+                "lhs": const("FieldEulerLagrangeEOM", t_dimless).to_dict(),
+                "statement": f"{format_mexpr(fel.eom_lhs)} = 0",
+            }
+        )
+        return {
+            "schema_version": "veriphy.cert.v1",
+            "backend": "phys-lite",
+            "claim_id": claim_id,
+            "payload": {
+                "consts": {
+                    "FieldActionVariation": t_dimless.to_dict(),
+                    "FieldEulerLagrangeEOM": t_dimless.to_dict(),
+                },
+                "rules": el_rules,
+                "steps": steps,
+                "conclusion_step": "conclusion",
+            },
+        }
+
     elif strategy == "tensor_identity":
-        from veriphy.engine.tensors import canonicalize_tensor_monomial, tensor_monomials_equal
+        from veriphy.engine.tensors import build_tensor_poly_kernel_payload
         from veriphy.expr_lang import parse_math_expr
 
         lhs_t = parse_math_expr(str(args["lhs"]))
         rhs_t = parse_math_expr(str(args["rhs"]))
-        if str(args["rhs"]).strip() == "0":
-            c, _ = canonicalize_tensor_monomial(lhs_t)
-            ok = c == 0
-        else:
-            ok = tensor_monomials_equal(lhs_t, rhs_t)
-        if not ok:
-            raise ValueError(f"Tensor identity failed Butler-Portugal canonicalization: {args['lhs']} != {args['rhs']}")
-        t_dimless = ty_qty(Dim.dimensionless())
-        steps.append(
-            {
-                "id": "conclusion",
-                "rule": "Combine",
-                "depends_on": dep_ids,
-                "lhs": const("TensorIdentity", t_dimless).to_dict(),
-                "statement": f"Butler-Portugal verified: {args['lhs']} = {args['rhs']}",
-            }
-        )
-        return {
-            "schema_version": "veriphy.cert.v1",
-            "backend": "phys-lite",
-            "claim_id": claim_id,
-            "payload": {"consts": {"TensorIdentity": t_dimless.to_dict()}, "steps": steps, "conclusion_step": "conclusion"},
-        }
+        use_bianchi = bool(args.get("bianchi", True))
+        # Independently verified inside trusted kernel (`tensor_poly`)!
+        arith_payload = build_tensor_poly_kernel_payload(lhs_t, rhs_t, use_bianchi=use_bianchi)
+        obs_const = "TensorIdentity"
 
     elif strategy == "operator_identity":
-        from veriphy.engine.operators import CommutationRelation, nc_exprs_equal
+        from veriphy.engine.operators import build_nc_operator_kernel_payload
         from veriphy.expr_lang import parse_math_expr
 
         lhs_o = parse_math_expr(str(args["lhs"]))
         rhs_o = parse_math_expr(str(args["rhs"]))
-        rels: list[CommutationRelation] = []
+        comm_specs: list[tuple[str, str, int, Any]] = []
+
+        def _add_rel(spec_str: str, sign: int) -> None:
+            pair_s, val_s = spec_str.split("=", 1)
+            u, v = [s.strip() for s in pair_s.split(",", 1)]
+            comm_specs.append((u, v, sign, parse_math_expr(val_s.strip())))
+
         if "comm" in args:
-            # Format: "a,a†=1" or "x,p=1"
-            pair_s, val_s = str(args["comm"]).split("=")
-            u, v = [s.strip() for s in pair_s.split(",")]
-            rels.append(CommutationRelation(u, v, +1, ((_to_frac(val_s), ()),)))
-        if not nc_exprs_equal(lhs_o, rhs_o, rels):
-            raise ValueError(f"Operator identity failed normal ordering: {args['lhs']} != {args['rhs']}")
-        t_dimless = ty_qty(Dim.dimensionless())
-        steps.append(
-            {
-                "id": "conclusion",
-                "rule": "Combine",
-                "depends_on": dep_ids,
-                "lhs": const("OperatorIdentity", t_dimless).to_dict(),
-                "statement": f"Non-commutative normal-order verified: {args['lhs']} = {args['rhs']}",
-            }
+            raw_c = args["comm"]
+            for s in (raw_c if isinstance(raw_c, list) else [raw_c]):
+                _add_rel(str(s), +1)
+        if "anticomm" in args:
+            raw_ac = args["anticomm"]
+            for s in (raw_ac if isinstance(raw_ac, list) else [raw_ac]):
+                _add_rel(str(s), -1)
+
+        scalars = {str(s) for s in args.get("scalars", [])} if isinstance(args.get("scalars"), list) else None
+        self_adj = {str(s) for s in args.get("self_adjoint", [])} if isinstance(args.get("self_adjoint"), list) else None
+        idemp = {str(s) for s in args.get("idempotent", [])} if isinstance(args.get("idempotent"), list) else None
+        nilp = {str(s) for s in args.get("nilpotent", [])} if isinstance(args.get("nilpotent"), list) else None
+        # Independently verified inside trusted kernel (`nc_operator` over Q[i] + scalar ring)!
+        arith_payload = build_nc_operator_kernel_payload(
+            lhs_o,
+            rhs_o,
+            comm_specs=comm_specs,
+            scalars=scalars,
+            self_adjoint=self_adj,
+            idempotent_ops=idemp,
+            nilpotent_ops=nilp,
         )
-        return {
-            "schema_version": "veriphy.cert.v1",
-            "backend": "phys-lite",
-            "claim_id": claim_id,
-            "payload": {"consts": {"OperatorIdentity": t_dimless.to_dict()}, "steps": steps, "conclusion_step": "conclusion"},
-        }
+        obs_const = "OperatorIdentity"
+
+    elif strategy == "auto_sos":
+        from veriphy.engine.sos_finder import find_univariate_sos_certificate
+
+        raw_coeffs = args["coeffs"]
+        coeffs = [_to_frac(c) for c in raw_coeffs]
+        var_name = str(args.get("var", "x"))
+        sos_cert = find_univariate_sos_certificate(coeffs, var_name=var_name, claim_id=claim_id)
+        arith_payload = sos_cert["payload"]
+        obs_const = "AutoSOSPositivity"
 
     elif strategy == "expr_interval":
         from veriphy.expr_lang import parse_math_expr
@@ -579,6 +656,7 @@ class RunResult:
     morphism_verdicts: dict[str, BackendVerdict] = field(default_factory=dict)
     ledgers: list[VerificationLedger] = field(default_factory=list)
     extra_constraints: dict[str, Any] = field(default_factory=dict)
+    imported_files: list[str] = field(default_factory=list)
 
 
 def _extract_arith_result(verdict: BackendVerdict, arith_kind: str) -> dict[str, Any]:
@@ -586,6 +664,73 @@ def _extract_arith_result(verdict: BackendVerdict, arith_kind: str) -> dict[str,
         if entry.get("id") == f"cert_arith:{arith_kind}":
             return dict(entry.get("metadata", {}).get("arith_result", {}))
     return dict(verdict.raw_report.get("result", {}))
+
+
+def _load_module_imports(
+    mod: PhysModule,
+    mod_path: Path,
+    root: Path,
+    visited: set[Path],
+) -> tuple[list[PhysModule], list[str]]:
+    """Recursively load `import "..."` modules without cycles (depth-first, dependencies first)."""
+    loaded: list[PhysModule] = []
+    imported_paths: list[str] = []
+    for imp in mod.imports:
+        cand = (mod_path.parent / imp).resolve()
+        if not cand.exists():
+            cand = (root / imp).resolve()
+        if not cand.exists():
+            raise FileNotFoundError(f"Imported `.phys` file not found: '{imp}' (from {mod_path})")
+        if cand in visited:
+            continue
+        visited.add(cand)
+        sub_mod = parse_phys_file(cand)
+        sub_loaded, sub_paths = _load_module_imports(sub_mod, cand, root, visited)
+        loaded.extend(sub_loaded)
+        imported_paths.extend(sub_paths)
+        loaded.append(sub_mod)
+        imported_paths.append(str(cand.name))
+    return loaded, imported_paths
+
+
+def _verify_global_interpretation(
+    br: BridgeDecl,
+    dag: ExperimentDAG,
+    interpretations_map: dict[str, InterpretationDecl],
+    theory_interps: dict[str, list[InterpretationDecl]],
+) -> dict[str, Any] | None:
+    """Resolve and enforce global operational probe `interpretation` consistency."""
+    chosen: InterpretationDecl | None = None
+    if br.using_interpretation is not None:
+        if br.using_interpretation not in interpretations_map:
+            raise ValueError(
+                f"Bridge '{br.name}' references unknown interpretation '{br.using_interpretation}'"
+            )
+        chosen = interpretations_map[br.using_interpretation]
+        if chosen.theory_name != br.theory_name:
+            raise ValueError(
+                f"Interpretation '{chosen.name}' is for theory '{chosen.theory_name}', "
+                f"cannot be used on bridge for '{br.theory_name}'"
+            )
+    elif br.theory_name in theory_interps and len(theory_interps[br.theory_name]) == 1:
+        chosen = theory_interps[br.theory_name][0]
+
+    if chosen is None:
+        return None
+
+    # Enforce consistency: local experiment `interpret` blocks may NOT silently contradict a global probe binding!
+    for imap in dag.interpretations.values():
+        for probe_key, local_binding in imap.bindings.items():
+            if probe_key in chosen.bindings:
+                local_spec = str(local_binding.get("spec", ""))
+                global_spec = str(chosen.bindings[probe_key])
+                if local_spec and local_spec != global_spec and not local_spec.startswith("override:"):
+                    raise ValueError(
+                        f"Global interpretation conflict in bridge '{br.name}': "
+                        f"probe '{probe_key}' globally bound to {global_spec!r} by '{chosen.name}', "
+                        f"but experiment '{dag.name}' redefines it as {local_spec!r}"
+                    )
+    return {"name": chosen.name, "theory": chosen.theory_name, "bindings": dict(chosen.bindings)}
 
 
 def run_phys_file(
@@ -599,7 +744,11 @@ def run_phys_file(
     p = Path(phys_path)
     if not p.is_absolute():
         p = root / p
+    p = p.resolve()
     mod = parse_phys_file(p)
+
+    # Recursively resolve explicit `import "..."` modules!
+    imported_mods, imported_names = _load_module_imports(mod, p, root, visited={p})
 
     # Load published classic benchmarks & redshift data for bridge evaluations
     classic_path = root / "data/published/classic_benchmarks.json"
@@ -607,10 +756,37 @@ def run_phys_file(
     redshift_path = root / "data/published/redshift_benchmarks.json"
     redshift_data = json.loads(redshift_path.read_text(encoding="utf-8")) if redshift_path.exists() else {}
 
-    theories_map = {t.name: t for t in mod.theories}
+    theories_map: dict[str, TheoryDecl] = {}
     dags_map: dict[str, ExperimentDAG] = dict(extra_experiments or {})
-    for exp in mod.experiments:
-        dags_map[exp.name] = compile_experiment_dag(exp)
+    interpretations_map: dict[str, InterpretationDecl] = {}
+    theory_interps: dict[str, list[InterpretationDecl]] = {}
+    all_theories_to_verify: list[TheoryDecl] = []
+    seen_theory_names: set[str] = set()
+
+    # Load imported declarations first, then local module declarations (local overrides imported if same name)
+    for src_mod in [*imported_mods, mod]:
+        for t in src_mod.theories:
+            theories_map[t.name] = t
+        for exp in src_mod.experiments:
+            dags_map[exp.name] = compile_experiment_dag(exp)
+        for interp in src_mod.interpretations:
+            interpretations_map[interp.name] = interp
+            theory_interps.setdefault(interp.theory_name, [])
+            if interp not in theory_interps[interp.theory_name]:
+                theory_interps[interp.theory_name].append(interp)
+
+    # Verify all local theories PLUS any imported theory referenced by a local bridge or morphism
+    needed_imported_theories = {b.theory_name for b in mod.bridges} | {
+        m.source_theory for m in mod.morphisms
+    } | {m.target_theory for m in mod.morphisms}
+    for t in mod.theories:
+        if t.name not in seen_theory_names:
+            all_theories_to_verify.append(t)
+            seen_theory_names.add(t.name)
+    for tname in sorted(needed_imported_theories):
+        if tname in theories_map and tname not in seen_theory_names:
+            all_theories_to_verify.append(theories_map[tname])
+            seen_theory_names.add(tname)
 
     # Auto-load sibling `.phys` files if a bridge references an experiment defined in another `.phys`
     for br in mod.bridges:
@@ -623,14 +799,31 @@ def run_phys_file(
                     if exp.name == br.experiment_name:
                         dags_map[exp.name] = compile_experiment_dag(exp)
 
-    result = RunResult(module=mod)
+    result = RunResult(module=mod, imported_files=imported_names)
+    derived_eoms: dict[str, tuple[Any, str]] = {}
 
     # 1. Compile & verify every derivation AND e-graph `calc` block in isolated kernel subprocess
-    for th in mod.theories:
+    for th in all_theories_to_verify:
         for deriv in th.derivations:
             cert = compile_derivation_cert(th, deriv)
             verdict = verify_certificate_subprocess(cert, cwd=root)
-            result.derivation_verdicts[f"{th.name}.{deriv['id']}"] = verdict
+            key = f"{th.name}.{deriv['id']}"
+            result.derivation_verdicts[key] = verdict
+            # Cache derived symbolic EOM for automatic zero-duplication EOM -> ODE lowering!
+            pos = deriv.get("args", {}).get("_pos", [])
+            strat = str(pos[0]) if pos else str(deriv.get("args", {}).get("strategy", ""))
+            if strat == "euler_lagrange" and verdict.verified:
+                from veriphy.engine.calculus import euler_lagrange
+                from veriphy.expr_lang import parse_math_expr
+
+                dargs = deriv["args"]
+                el = euler_lagrange(
+                    parse_math_expr(str(dargs["L"])),
+                    q=str(dargs.get("q", "q")),
+                    qdot=str(dargs.get("qdot", "qdot")),
+                    qddot=str(dargs.get("qddot", "qddot")),
+                )
+                derived_eoms[key] = (el.eom_lhs, el.qddot)
 
         if th.calcs:
             from veriphy.engine.egraph import ProofProducingEGraph, RewriteRule
@@ -668,13 +861,66 @@ def run_phys_file(
         mcert = compile_morphism_cert(morph, theories_map)
         result.morphism_verdicts[morph.name] = verify_certificate_subprocess(mcert, cwd=root)
 
-    # 3. Execute every bridge against its DAG & statistical test!
+    # 3. Execute every bridge against its DAG, Global Interpretation, Hard Ω Gate, & statistical test!
     for br in mod.bridges:
         th = theories_map[br.theory_name]
         dag = dags_map[br.experiment_name]
         claim_key = f"{th.name}.{br.using_claims[0]}" if br.using_claims else ""
         verdict = result.derivation_verdicts[claim_key]
         dag_audit = dag.audit_node(br.reduction_name, root, set(th.tags))
+
+        # Enforce global interpretation consistency!
+        global_interp = _verify_global_interpretation(br, dag, interpretations_map, theory_interps)
+
+        # Hard Logic Gate: never execute Channel 4 if Channel 1 kernel rejected the derivation!
+        if not verdict.verified:
+            result.ledgers.append(
+                VerificationLedger(
+                    claim_name=br.name,
+                    theory_name=th.name,
+                    experiment_name=br.experiment_name,
+                    reduction_id=br.reduction_name,
+                    logic_verdict=verdict,
+                    compute_channel={"refinement": "blocked", "fidelity": "None", "summary": "Blocked: Channel 1 proof failed"},
+                    measurement_channel=dag_audit,
+                    data_channel={
+                        "method": "BLOCKED_BY_FAILED_LOGIC",
+                        "verdict_tag": "BLOCKED_FAILED_LOGIC",
+                        "summary": f"Blocked: kernel rejected '{claim_key}': {verdict.error}",
+                    },
+                    links={"source_phys": str(p.name), "logic_gate": "BLOCKED"},
+                )
+            )
+            continue
+
+        # Hard Ω Gate: unresolved mathematical obligations Ω MUST be explicitly discharged or allowed!
+        unresolved_omega = verdict.unresolved_omega()
+        still_unresolved = [o for o in unresolved_omega if str(o.get("id", "")) not in br.discharge_omega]
+        if still_unresolved and not br.allow_conditional_omega:
+            ids = [str(o.get("id", "")) for o in still_unresolved]
+            result.ledgers.append(
+                VerificationLedger(
+                    claim_name=br.name,
+                    theory_name=th.name,
+                    experiment_name=br.experiment_name,
+                    reduction_id=br.reduction_name,
+                    logic_verdict=verdict,
+                    compute_channel={
+                        "refinement": "blocked",
+                        "fidelity": "None",
+                        "summary": f"Blocked by unresolved Ω obligations: {ids}",
+                    },
+                    measurement_channel=dag_audit,
+                    data_channel={
+                        "method": "BLOCKED_BY_UNRESOLVED_OMEGA",
+                        "verdict_tag": "BLOCKED_UNRESOLVED_OMEGA",
+                        "unresolved_omega": ids,
+                        "summary": f"Blocked: undischarged obligations Ω {ids} — add `discharge_omega` or `allow_conditional_omega: true`",
+                    },
+                    links={"source_phys": str(p.name), "omega_gate": "BLOCKED"},
+                )
+            )
+            continue
 
         # Automatic circularity gate!
         if dag_audit["circularity"]["circular"]:
@@ -701,11 +947,21 @@ def run_phys_file(
             br=br,
             th=th,
             verdict=verdict,
+            dag=dag,
             dag_audit=dag_audit,
             root=root,
             classic_data=classic_data,
             redshift_data=redshift_data,
+            derived_eom=derived_eoms.get(claim_key),
         )
+        if global_interp is not None:
+            ledger.links["global_interpretation"] = global_interp
+        if br.discharge_omega:
+            ledger.links["discharged_omega"] = dict(br.discharge_omega)
+        elif unresolved_omega and br.allow_conditional_omega:
+            ledger.links["conditional_omega_warning"] = [o.get("id") for o in unresolved_omega]
+        if imported_names:
+            ledger.links["imported_modules"] = list(imported_names)
         result.ledgers.append(ledger)
 
     # If this file contains both Mercury & Cassini bridges, attach joint 2D PPN & ω_BD constraint!
@@ -721,10 +977,12 @@ def _execute_bridge_test(
     br: BridgeDecl,
     th: TheoryDecl,
     verdict: BackendVerdict,
+    dag: ExperimentDAG,
     dag_audit: dict[str, Any],
     root: Path,
     classic_data: dict[str, Any],
     redshift_data: dict[str, Any],
+    derived_eom: tuple[Any, str] | None = None,
 ) -> VerificationLedger:
     method = br.test_method
     targs = br.test_args
@@ -968,10 +1226,24 @@ def _execute_bridge_test(
         )
 
     if method == "symbolic_ode":
+        from veriphy.engine.calculus import solve_linear_eom_for_accel
+        from veriphy.expr_lang import Num, format_mexpr, subst_mexpr
         from veriphy.lowering import solve_symbolic_ode_2nd_order
 
+        auto_lowered = False
+        if ("accel" not in targs or bool(targs.get("from_eom", False))) and derived_eom is not None:
+            eom_ast, qddot_name = derived_eom
+            params_dict = targs.get("params", {})
+            if isinstance(params_dict, dict) and params_dict:
+                eom_ast = subst_mexpr(eom_ast, {str(k): Num(_to_frac(v)) for k, v in params_dict.items()})
+            accel_ast = solve_linear_eom_for_accel(eom_ast, qddot=qddot_name)
+            accel_str = format_mexpr(accel_ast)
+            auto_lowered = True
+        else:
+            accel_str = str(targs["accel"])
+
         ode = solve_symbolic_ode_2nd_order(
-            str(targs["accel"]),
+            accel_str,
             q_var=str(targs.get("q", "q")),
             qdot_var=str(targs.get("qdot", "qdot")),
             q0=float(targs.get("q0", 1.0)),
@@ -991,7 +1263,12 @@ def _execute_bridge_test(
             logic_verdict=verdict,
             compute_channel={
                 **ode,
-                "summary": f"RK4 period={est_p:.5f} (dt/2 diff={ode['step_halving_diff_q']:.2e}, ΔE/E={ode['max_rel_energy_drift']:.2e})",
+                "auto_lowered_from_eom": auto_lowered,
+                "accel_expr": accel_str,
+                "summary": (
+                    f"{'Auto-EOM->' if auto_lowered else ''}RK4 ({accel_str}) period={est_p:.5f} "
+                    f"(dt/2 diff={ode['step_halving_diff_q']:.2e}, ΔE/E={ode['max_rel_energy_drift']:.2e})"
+                ),
             },
             measurement_channel=dag_audit,
             data_channel={
@@ -999,6 +1276,216 @@ def _execute_bridge_test(
                 **stat,
                 "verdict_tag": f"{stat['status']} ({stat['interval_tension_sigma']:.2f}σ)",
                 "summary": f"obs T={obs_p:.5f} vs RK4 T={est_p:.5f} ({stat['interval_tension_sigma']:.2f}σ)",
+            },
+        )
+
+    if method == "declarative_filter":
+        from veriphy.data_dsl import execute_declarative_reduction
+
+        red_node = dag.reductions[br.reduction_name]
+        rules = red_node.selection_rules
+        raw_roots = dag_audit["raw_roots"]
+        if not raw_roots:
+            raise ValueError(f"Declarative filter reduction '{br.reduction_name}' has no raw root file")
+        raw_path = root / raw_roots[0]["path"]
+        dres = execute_declarative_reduction(
+            raw_path,
+            filter_expr=str(rules["filter"]) if "filter" in rules else None,
+            map_expr=str(rules["map_expr"]) if "map_expr" in rules else None,
+            aggregate=str(rules.get("aggregate", targs.get("aggregate", "count"))),
+            delimiter=str(rules.get("delimiter", ",")),
+            has_header=rules.get("has_header", None),
+        )
+        pred_v = float(_to_frac(targs["expected"], Fraction(0, 1)))
+        tol = float(_to_frac(targs.get("sigma", Fraction(1, 100))))
+        stat = interval_gaussian_test(dres["value"], tol, 0.0, (pred_v, pred_v), name=br.name)
+        return VerificationLedger(
+            claim_name=br.name,
+            theory_name=th.name,
+            experiment_name=br.experiment_name,
+            reduction_id=br.reduction_name,
+            logic_verdict=verdict,
+            compute_channel={
+                "refinement": "declarative-ast",
+                "fidelity": "ExactDataReduction",
+                **dres,
+                "summary": f"Declarative filter kept {dres['kept_rows']}/{dres['total_rows']} rows -> {dres['aggregate']}={dres['value']:.6g}",
+            },
+            measurement_channel={**dag_audit, "declarative_reduction": dres},
+            data_channel={
+                "method": "Declarative `.phys` Data-Reduction Filter DSL check",
+                **stat,
+                "verdict_tag": f"{stat['status']} ({stat['interval_tension_sigma']:.2f}σ)",
+                "summary": f"reduced={dres['value']:.6g} vs expected={pred_v:.6g} ({stat['interval_tension_sigma']:.2f}σ)",
+            },
+        )
+
+    if method == "maxwell_fdtd":
+        from veriphy.pde import solve_maxwell_1d_fdtd
+
+        c_spd = float(targs.get("c", 1.0))
+        n_cells = int(targs.get("n_cells", 128))
+        courant = float(targs.get("courant", 0.5))
+        t_final = float(targs.get("t_final", 0.5))
+        fdtd = solve_maxwell_1d_fdtd(c_speed=c_spd, n_cells_coarse=n_cells, courant=courant, t_final=t_final)
+        obs_c = float(targs.get("observed_v_over_c", 1.0))
+        sig_c = float(targs.get("sigma", 0.002))
+        v_ratio = fdtd["v_num_over_c"]
+        stat = interval_gaussian_test(obs_c, sig_c, 0.0, (v_ratio, v_ratio), name=br.name)
+        return VerificationLedger(
+            claim_name=br.name,
+            theory_name=th.name,
+            experiment_name=br.experiment_name,
+            reduction_id=br.reduction_name,
+            logic_verdict=verdict,
+            compute_channel={
+                **fdtd,
+                "summary": (
+                    f"Maxwell 1D Yee FDTD v/c={v_ratio:.6f} (CFL={courant}, "
+                    f"order={fdtd['observed_convergence_order']:.2f}, ΔE/E={fdtd['max_rel_energy_drift']:.2e})"
+                ),
+            },
+            measurement_channel=dag_audit,
+            data_channel={
+                "method": "1D Maxwell FDTD electromagnetic wave-speed verification",
+                **stat,
+                "verdict_tag": f"{stat['status']} ({stat['interval_tension_sigma']:.2f}σ)",
+                "summary": f"obs v/c={obs_c:.5f} vs FDTD v/c={v_ratio:.6f} ({stat['interval_tension_sigma']:.2f}σ)",
+            },
+        )
+
+    if method == "wave_2d_pde":
+        from veriphy.pde import solve_wave_2d_pde
+
+        n_grid = int(targs.get("n_grid", 32))
+        cfl = float(targs.get("cfl", 0.5))
+        res2d = solve_wave_2d_pde(n_grid_coarse=n_grid, cfl_2d=cfl)
+        err = res2d["fine_linf_error"]
+        tol = float(targs.get("sigma", 0.01))
+        stat = interval_gaussian_test(0.0, tol, 0.0, (err, err), name=br.name)
+        return VerificationLedger(
+            claim_name=br.name,
+            theory_name=th.name,
+            experiment_name=br.experiment_name,
+            reduction_id=br.reduction_name,
+            logic_verdict=verdict,
+            compute_channel={
+                **res2d,
+                "summary": f"2D Wave PDE L_inf={err:.2e} ({res2d['grid_fine']}, order={res2d['observed_convergence_order']:.2f})",
+            },
+            measurement_channel=dag_audit,
+            data_channel={
+                "method": "2D Wave PDE eigenmode convergence check",
+                **stat,
+                "verdict_tag": f"{stat['status']} ({stat['interval_tension_sigma']:.2f}σ)",
+                "summary": f"2D L_inf={err:.2e}, order={res2d['observed_convergence_order']:.2f}",
+            },
+        )
+
+    if method == "nbody_mercury":
+        from veriphy.pde import solve_nbody_solar_system
+
+        ppn_f = float(_to_frac(targs.get("ppn_factor"), Fraction(1, 1)))
+        n_orbs = int(targs.get("orbits", 20))
+        steps_p = int(targs.get("steps_per_orbit", 320))
+        nb = solve_nbody_solar_system(
+            ppn_precession_factor=ppn_f,
+            n_mercury_orbits=n_orbs,
+            steps_per_mercury_orbit=steps_p,
+        )
+        merc = classic_data["mercury_perihelion_park_2017"]
+        anom = nb["gr_anomalous_precession_arcsec_per_century"]
+        # Propagate numerical step-halving box into interval Gaussian test!
+        half_w = nb["step_halving_diff_arcsec"]
+        stat = interval_gaussian_test(
+            observed=merc["observed_anomalous_precession_arcsec_per_century"],
+            stat_sigma=merc["stat_uncertainty_arcsec"],
+            sys_sigma=merc["sys_uncertainty_arcsec"],
+            pred_interval=(anom - half_w, anom + half_w),
+            name=br.name,
+        )
+        return VerificationLedger(
+            claim_name=br.name,
+            theory_name=th.name,
+            experiment_name=br.experiment_name,
+            reduction_id=br.reduction_name,
+            logic_verdict=verdict,
+            compute_channel={
+                **nb,
+                "summary": (
+                    f"5-Body Symplectic N-Body: Newton={nb['newtonian_nbody_precession_arcsec_per_century']:.1f}''/cy, "
+                    f"GR-anom={anom:.3f}''/cy (dt/2 Δ={half_w:.2e}'', ΔE/E={nb['max_rel_energy_drift']:.2e}, "
+                    f"ΔL/L={nb['max_rel_angmom_drift']:.2e})"
+                ),
+            },
+            measurement_channel=dag_audit,
+            data_channel={
+                "method": "5-Body Solar System N-body + 1PN GR perihelion test (Park 2017 MESSENGER)",
+                **stat,
+                "verdict_tag": f"{'FALSIFIED' if stat['interval_tension_sigma'] > 5 else stat['status']} ({stat['interval_tension_sigma']:.2f}σ)",
+                "summary": f"obs=42.980+-0.030''/cy vs 5-body GR={anom:.3f}''/cy ({stat['interval_tension_sigma']:.2f}σ)",
+            },
+        )
+
+    if method == "qed_g_minus_2":
+        from veriphy.qft import FAN_2023_ELECTRON_AE, compute_qed_electron_g_minus_2
+
+        loop_ord = int(targs.get("loop_order", 4))
+        qres = compute_qed_electron_g_minus_2(loop_order=loop_ord)
+        ae_iv = (qres["a_e_interval"][0], qres["a_e_interval"][1])
+        stat = interval_gaussian_test(
+            observed=FAN_2023_ELECTRON_AE["measured_a_e"],
+            stat_sigma=FAN_2023_ELECTRON_AE["stat_sigma"],
+            sys_sigma=FAN_2023_ELECTRON_AE["sys_sigma"],
+            pred_interval=ae_iv,
+            name=br.name,
+        )
+        z = stat["interval_tension_sigma"]
+        sig_str = f"{z:.2f}σ" if z < 100 else f"{z:.2e}σ"
+        return VerificationLedger(
+            claim_name=br.name,
+            theory_name=th.name,
+            experiment_name=br.experiment_name,
+            reduction_id=br.reduction_name,
+            logic_verdict=verdict,
+            compute_channel={
+                **qres,
+                "summary": f"QED {loop_ord}-loop certified a_e in [{ae_iv[0]:.13f}, {ae_iv[1]:.13f}]",
+            },
+            measurement_channel=dag_audit,
+            data_channel={
+                "method": f"Electron g-2 ({loop_ord}-loop QED vs Fan et al. PRL 2023)",
+                **stat,
+                "verdict_tag": f"{'FALSIFIED' if z > 5 else stat['status']} ({sig_str})",
+                "summary": f"obs a_e={FAN_2023_ELECTRON_AE['measured_a_e']:.14f} vs {loop_ord}-loop pred {ae_iv[0]:.13f} ({sig_str})",
+            },
+        )
+
+    if method == "qed_ee_mumu":
+        from veriphy.qft import compute_ee_to_mumu_tree_level
+
+        sqrt_s = float(targs.get("sqrt_s_gev", 10.0))
+        qres = compute_ee_to_mumu_tree_level(sqrt_s)
+        iv = (qres["sigma_total_nb"][0], qres["sigma_total_nb"][1])
+        obs = float(targs.get("observed_nb", 0.5 * (iv[0] + iv[1])))
+        sig = float(targs.get("sigma_nb", 0.01))
+        stat = interval_gaussian_test(obs, sig, 0.0, iv, name=br.name)
+        return VerificationLedger(
+            claim_name=br.name,
+            theory_name=th.name,
+            experiment_name=br.experiment_name,
+            reduction_id=br.reduction_name,
+            logic_verdict=verdict,
+            compute_channel={
+                **qres,
+                "summary": f"QED e+e- -> mu+mu- at √s={sqrt_s} GeV: σ in [{iv[0]:.5f}, {iv[1]:.5f}] nb",
+            },
+            measurement_channel=dag_audit,
+            data_channel={
+                "method": "QED tree-level e+e- -> mu+mu- cross-section check",
+                **stat,
+                "verdict_tag": f"{stat['status']} ({stat['interval_tension_sigma']:.2f}σ)",
+                "summary": f"obs σ={obs:.5f} nb vs pred [{iv[0]:.5f}, {iv[1]:.5f}] nb ({stat['interval_tension_sigma']:.2f}σ)",
             },
         )
 

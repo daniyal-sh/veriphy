@@ -211,3 +211,20 @@ bridge <Name> : <Theory> -> <Experiment>.<ReductionNode> {
    - Runs Welch whitening + `[35, 250] Hz` 1.5PN SPA matched filter profiling freely over nuisance chirp mass $M_c \in [24, 38]\ M_\odot$, verifies Hanford–Livingston causal arrival lag (`~7.1 ms < 10.01 ms`), checks PSD-resolution convergence, and falsifies massive gravitons (`m_g ≥ 3×10⁻²² eV/c²` at `>14σ`).
 8. **Discovery Engine (`veriphy distinguish TheoryA TheoryB`):**
    - Nuisance-profiled minimax search for `>5σ` discriminating experimental regimes (`GR vs BransDicke`, `SR vs Galilean`, `Dirac vs QED`, `GR vs MassiveGraviton`).
+9. **Benchmarks 8–12 (v1.0 Complete Core):**
+   - **Benchmark 8** (`examples/harmonic_oscillator_general.phys`): zero-Python dimensional analysis, e-graph `calc`, kernel-verified Euler–Lagrange + Hard `Ω` Gate discharge + automatic EOM→ODE lowering, kernel-verified `tensor_poly` & `nc_operator`, and 1D Schrödinger eigenvalue solver.
+   - **Benchmark 9** (`examples/tsirelson_nc_sos.phys`): dimension-independent Tsirelson's bound (`2√2·I - B_CHSH >= 0`) over exact $\mathbb{Q}(\sqrt{2})$.
+   - **Benchmark 10** (`examples/maxwell_field_theory.phys`): multi-field relativistic Euler–Lagrange (Klein–Gordon & 1+1D Maxwell) verified inside `veriphy_kernel`, First Algebraic Bianchi identity verified inside `veriphy_kernel`, 1D Yee-grid Maxwell FDTD (CFL `Ω` + EM energy + order-2 convergence), & 2D Wave PDE.
+   - **Benchmark 11** (`examples/qed_g_minus_2.phys`): complex $\mathbb{Q}[i]$ `[x^2, p] = 2*i*hbar*x` & BCH lemma verified inside `veriphy_kernel`, automated Peyrl–Parrilo rational SOS discovery (`auto_sos`), 0–4-loop QED electron $(g-2)$ vs. Fan et al. (PRL 2023), & tree-level $e^+e^- \to \mu^+\mu^-$.
+   - **Benchmark 12** (`examples/nbody_mercury_first_principles.phys`): `.phys` `import`, global operational probe `interpretation` enforcement, 5-Body Symplectic Solar System Gravity (`Sun + Mercury + Venus + Earth + Jupiter`), & pure-AST declarative filter DSL reproducing the exact `n=245` TU Delft 2015 loophole-free Bell trial cut.
+
+---
+
+## 8. v1.0 Kernel Hardening, Full Rust Parity, & Live Lean 4
+
+- **Formal Metatheory (`docs/METATHEORY.md`):** Denotational soundness proofs for `CongFilter`, scoped `ApplyCond` obligation lifting, `Dist` monad non-duplication, structural `InductionNat`, grounding/parametric invariance, and outward-rounded `RInterval`.
+- **Symbolic Engines Outside the Trust Base:** `euler_lagrange_poly` (particle + multi-field), `tensor_poly` (multi-term + First Bianchi), `nc_operator` ($\mathbb{Q}[i]$ + scalar ring), and `nc_sos_qext` (auto-discovered via Peyrl–Parrilo SDP rounding) are all independently re-verified inside BOTH pure-stdlib Python `veriphy_kernel` AND full-parity Rust `veriphy-kernel-rs`.
+- **Hard `Ω` & Logic Gates:** Channel 4 refuses empirical verdicts whenever Channel 1 fails or leaves undischarged `Ω` obligations without `discharge_omega` / `allow_conditional_omega: true`.
+- **Live Lean 4 CI (`lean4_baseline/`):** Zero-`sorry` Lean 4 proofs (`chsh_det_strategy_le_three`, `eberhard_3outcome_le_zero`, `ch_3outcome_le_zero`) built via `lake build` and live-audited via `#print axioms` inside `lean4_adapter.py`.
+- **Linear-Memory Fuel-Metered WASM Sandbox (`veriphy/sandbox.py`, `veriphy/wasm_host.mjs`):** Zero-import Node.js host passing `Float64Array` linear-memory buffers with deterministic fuel-cap enforcement.
+

@@ -1,0 +1,48 @@
+// Benchmark 10: Relativistic Field Theory, First Algebraic Bianchi Identity, & Maxwell FDTD PDE
+// Demonstrates:
+//   - Multi-field relativistic Euler-Lagrange variation (`euler_lagrange_field`) independently verified inside BOTH Python & Rust kernels!
+//   - Klein-Gordon scalar field: L = (1/2)*(d0_phi^2 - d1_phi^2 - m^2*phi^2) -> dd00_phi - dd11_phi + m^2*phi = 0
+//   - 1+1D Maxwell electromagnetic field: L = (1/2)*(d0_A1 - d1_A0)^2 -> dd00_A1 - dd01_A0 = 0
+//   - First Algebraic Bianchi Identity (`R[a, b, c, d] + R[a, c, d, b] + R[a, d, b, c] = 0`) verified inside BOTH Python & Rust kernels!
+//   - Hard Ω Gate explicitly discharging the 4D spacetime divergence-theorem boundary condition (`omega_field_boundary_A1`).
+//   - Channel 2 1D Yee-grid Maxwell FDTD electromagnetic wave solver (CFL Ω + energy conservation + order-2 convergence) & 2D Wave PDE!
+
+theory RelativisticFieldTheory [tags: [RelativisticFields, ClassicalElectrodynamics]] {
+  postulate lorentz_action : "Relativistic fields extremize the Lorentz-invariant action S = integral d^4x L(phi, d_mu phi)"
+  postulate riemann_curvature : "Levi-Civita torsion-free connection obeys Riemann slot symmetries and First Algebraic Bianchi identity"
+
+  derive klein_gordon_eom : "dd00_phi - dd11_phi + m^2*phi = 0 from relativistic scalar field Lagrangian"
+    by phys-lite(euler_lagrange_field, L="(1/2)*(d0_phi^2 - d1_phi^2 - m^2*phi^2)", field="phi", coords=["0", "1"])
+
+  derive maxwell_1d_eom : "dd00_A1 - dd01_A0 = 0 from 1+1D Maxwell field Lagrangian L = (1/2)*(d0_A1 - d1_A0)^2"
+    by phys-lite(euler_lagrange_field, L="(1/2)*(d0_A1 - d1_A0)^2", field="A1", deriv_map={ d0_A1: { d0_A1: "dd00_A1", d1_A0: "dd01_A0" } })
+
+  derive first_bianchi_identity : "R[a, b, c, d] + R[a, c, d, b] + R[a, d, b, c] = 0 (First Algebraic Bianchi Identity)"
+    by phys-lite(tensor_identity, lhs="R[a, b, c, d] + R[a, c, d, b] + R[a, d, b, c]", rhs="0", bianchi=true)
+}
+
+experiment EM_Wave_Benchmarks {
+  raw ref_constants from "data/published/classic_benchmarks.json" [provenance_truncated: true]
+
+  reduce vacuum_wave_speed from ref_constants {
+    policy: "si_vacuum_light_speed_unit_ratio",
+    introduces: [],
+    theory_deps: []
+  }
+}
+
+bridge Maxwell_FDTD_VacuumSpeed : RelativisticFieldTheory -> EM_Wave_Benchmarks.vacuum_wave_speed {
+  using maxwell_1d_eom
+  discharge_omega {
+    omega_field_boundary_A1: "Periodic / compact-support electromagnetic wave packet vanishes on spacetime boundary ∂M"
+  }
+  test maxwell_fdtd(c=1.0, n_cells=128, courant=0.5, t_final=0.5, observed_v_over_c=1.0, sigma=0.002)
+}
+
+bridge Wave_2D_Eigenmode_PDE : RelativisticFieldTheory -> EM_Wave_Benchmarks.vacuum_wave_speed {
+  using klein_gordon_eom
+  discharge_omega {
+    omega_field_boundary_phi: "Periodic 2D scalar wave boundary conditions on T^2"
+  }
+  test wave_2d_pde(n_grid=32, cfl=0.5, sigma=0.01)
+}

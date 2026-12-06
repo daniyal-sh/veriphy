@@ -1,0 +1,41 @@
+// Benchmark 12: Modular `.phys` `import`, Global Operational `interpretation`,
+//               5-Body Symplectic Solar System N-Body Gravity, & Declarative Filter DSL!
+// Demonstrates:
+//   - Cross-file `import "ppn_mercury_cassini.phys"` reusing `GeneralRelativity` and `SolarSystemTests` cleanly!
+//   - Top-level global `interpretation GR_SolarSystem_Probes for GeneralRelativity` enforced across bridges!
+//   - 4th-order Cartesian Yoshida 5-Body Symplectic N-Body Integrator (Sun + Mercury + Venus + Earth + Jupiter)
+//     isolating BOTH the Newtonian planetary perturbation AND the 1PN GR anomalous advance (~42.98''/century)!
+//   - Pure-AST Declarative `.phys` Data-Reduction Filter DSL running directly on real TU Delft 2015 raw rows!
+
+import "ppn_mercury_cassini.phys"
+
+interpretation GR_SolarSystem_Probes for GeneralRelativity {
+  clock: "barycentric_coordinate_time_TCB",
+  signal: "null_geodesic_light_ray_ds2_eq_0",
+  readout: "barycentric_perihelion_longitude_varpi"
+}
+
+experiment Delft2015_Declarative_Filter_Check {
+  raw delft_raw from "data/raw/delft2015/bell_open_data.txt"
+
+  reduce heralded_psi_minus_declarative from delft_raw {
+    policy: "pure_ast_declarative_herald_cut",
+    filter: "(((5426350 <= col3 && col3 < 5478800 && col4 == 0) || (5425700 <= col3 && col3 < 5478150 && col4 == 1)) && ((5676350 <= col5 && col5 < 5728800 && col6 == 0) || (5675700 <= col5 && col5 < 5728150 && col6 == 1)) && col4 != col6 && (col15 == 0 || col15 > 250) && (col16 == 0 || col16 > 250) && col13 == 0 && col14 == 0)",
+    aggregate: "count",
+    has_header: false,
+    introduces: [],
+    theory_deps: []
+  }
+}
+
+bridge GR_5Body_SolarSystem_Mercury : GeneralRelativity -> SolarSystem_PPN.mercury_isolated_2body {
+  using ppn_pred
+  using_interpretation GR_SolarSystem_Probes
+  test nbody_mercury(ppn_factor=1, orbits=20, steps_per_orbit=280)
+}
+
+bridge Declarative_Delft_TrialCount : GeneralRelativity -> Delft2015_Declarative_Filter_Check.heralded_psi_minus_declarative {
+  using ppn_pred
+  using_interpretation GR_SolarSystem_Probes
+  test declarative_filter(expected=245, sigma=0.5)
+}

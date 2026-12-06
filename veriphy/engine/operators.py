@@ -205,3 +205,178 @@ def format_nc_linear(expr: NCLinear) -> str:
         else:
             parts.append(f"{c}*{w_str}")
     return " + ".join(parts).replace("+ -", "- ")
+
+
+# ---------------------------------------------------------------------------
+# Complex Q[i] + Commutative Scalar Ring (`i * hbar`) & BCH Expansion
+# ---------------------------------------------------------------------------
+
+# Maps (sorted_scalar_names, noncomm_op_word) -> (re: Fraction, im: Fraction)
+ComplexNCPoly = dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[Fraction, Fraction]]
+
+
+def _c_add(a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction]) -> tuple[Fraction, Fraction]:
+    return (a[0] + b[0], a[1] + b[1])
+
+
+def _c_mul(a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction]) -> tuple[Fraction, Fraction]:
+    return (a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0])
+
+
+def _cnc_add(a: ComplexNCPoly, b: ComplexNCPoly, scale: tuple[Fraction, Fraction] = (Fraction(1), Fraction(0))) -> ComplexNCPoly:
+    out: ComplexNCPoly = dict(a)
+    for k, v in b.items():
+        nv = _c_add(out.get(k, (Fraction(0), Fraction(0))), _c_mul(v, scale))
+        if nv == (Fraction(0), Fraction(0)):
+            out.pop(k, None)
+        else:
+            out[k] = nv
+    return out
+
+
+def _cnc_mul(a: ComplexNCPoly, b: ComplexNCPoly) -> ComplexNCPoly:
+    out: ComplexNCPoly = {}
+    for (sa, wa), va in a.items():
+        for (sb, wb), vb in b.items():
+            k = (tuple(sorted(sa + sb)), wa + wb)
+            nv = _c_add(out.get(k, (Fraction(0), Fraction(0))), _c_mul(va, vb))
+            if nv == (Fraction(0), Fraction(0)):
+                out.pop(k, None)
+            else:
+                out[k] = nv
+    return out
+
+
+def _cnc_dag(a: ComplexNCPoly, self_adjoint: set[str]) -> ComplexNCPoly:
+    out: ComplexNCPoly = {}
+    for (sc, wd), (re_v, im_v) in a.items():
+        # Complex conjugate of scalar coefficient + reverse adjoint of operator word!
+        rev_w = tuple(s if s in self_adjoint else _dag_sym(s) for s in reversed(wd))
+        k = (sc, rev_w)
+        nv = _c_add(out.get(k, (Fraction(0), Fraction(0))), (re_v, -im_v))
+        if nv == (Fraction(0), Fraction(0)):
+            out.pop(k, None)
+        else:
+            out[k] = nv
+    return out
+
+
+DEFAULT_SCALARS = frozenset({"hbar", "m", "omega", "c", "e", "g", "lam", "t"})
+
+
+def expand_complex_nc(
+    e: MExpr,
+    *,
+    scalars: set[str] | None = None,
+    self_adjoint: set[str] | None = None,
+) -> ComplexNCPoly:
+    """Expand an `MExpr` over Q[i] + commutative scalar ring (supporting `i`, `hbar`, etc.)."""
+    sc_set = DEFAULT_SCALARS | (scalars or set())
+    sa = self_adjoint or set()
+    if isinstance(e, Num):
+        return {((), ()): (e.value, Fraction(0))} if e.value != 0 else {}
+    if isinstance(e, Sym):
+        if e.name == "i":
+            return {((), ()): (Fraction(0), Fraction(1))}
+        if e.name in sc_set:
+            return {((e.name,), ()): (Fraction(1), Fraction(0))}
+        return {((), (e.name,)): (Fraction(1), Fraction(0))}
+    if isinstance(e, UnaryOp):
+        inner = expand_complex_nc(e.operand, scalars=scalars, self_adjoint=sa)
+        if e.op == "-":
+            return {k: (-v[0], -v[1]) for k, v in inner.items()}
+        if e.op == "dag":
+            return _cnc_dag(inner, sa)
+    if isinstance(e, BinOp):
+        l = expand_complex_nc(e.left, scalars=scalars, self_adjoint=sa)
+        r = expand_complex_nc(e.right, scalars=scalars, self_adjoint=sa)
+        if e.op == "+":
+            return _cnc_add(l, r, (Fraction(1), Fraction(0)))
+        if e.op == "-":
+            return _cnc_add(l, r, (Fraction(-1), Fraction(0)))
+        if e.op == "*":
+            return _cnc_mul(l, r)
+        if e.op == "/" and isinstance(e.right, Num) and e.right.value != 0:
+            inv = Fraction(1, 1) / e.right.value
+            return {k: (v[0] * inv, v[1] * inv) for k, v in l.items()}
+        if e.op == "^" and isinstance(e.right, Num) and e.right.value.denominator == 1 and e.right.value.numerator >= 0:
+            res: ComplexNCPoly = {((), ()): (Fraction(1), Fraction(0))}
+            for _ in range(e.right.value.numerator):
+                res = _cnc_mul(res, l)
+            return res
+    if isinstance(e, Call):
+        if e.fn == "dag" and len(e.args) == 1:
+            return _cnc_dag(expand_complex_nc(e.args[0], scalars=scalars, self_adjoint=sa), sa)
+        if e.fn == "comm" and len(e.args) == 2:
+            a = expand_complex_nc(e.args[0], scalars=scalars, self_adjoint=sa)
+            b = expand_complex_nc(e.args[1], scalars=scalars, self_adjoint=sa)
+            return _cnc_add(_cnc_mul(a, b), _cnc_mul(b, a), (Fraction(-1), Fraction(0)))
+        if e.fn == "anticomm" and len(e.args) == 2:
+            a = expand_complex_nc(e.args[0], scalars=scalars, self_adjoint=sa)
+            b = expand_complex_nc(e.args[1], scalars=scalars, self_adjoint=sa)
+            return _cnc_add(_cnc_mul(a, b), _cnc_mul(b, a), (Fraction(1), Fraction(0)))
+        if e.fn == "bch" and len(e.args) == 3 and isinstance(e.args[2], Num):
+            # Hadamard / BCH lemma: e^A B e^{-A} = sum_{k=0}^{order} (1/k!) ad_A^k(B)
+            return bch_expand(e.args[0], e.args[1], order=int(e.args[2].value), scalars=scalars, self_adjoint=sa)
+    raise ValueError(f"Unsupported complex non-commutative expression: {e!r}")
+
+
+def bch_expand(
+    a_expr: MExpr,
+    b_expr: MExpr,
+    *,
+    order: int = 3,
+    scalars: set[str] | None = None,
+    self_adjoint: set[str] | None = None,
+) -> ComplexNCPoly:
+    """Compute exact Hadamard / Baker-Campbell-Hausdorff expansion `e^A B e^{-A} = sum_{k=0}^{order} ad_A^k(B) / k!`."""
+    import math
+
+    a = expand_complex_nc(a_expr, scalars=scalars, self_adjoint=self_adjoint)
+    cur = expand_complex_nc(b_expr, scalars=scalars, self_adjoint=self_adjoint)
+    total = dict(cur)
+    for k in range(1, order + 1):
+        # ad_A(cur) = [A, cur]
+        cur = _cnc_add(_cnc_mul(a, cur), _cnc_mul(cur, a), (Fraction(-1), Fraction(0)))
+        scale = (Fraction(1, math.factorial(k)), Fraction(0))
+        total = _cnc_add(total, cur, scale)
+    return total
+
+
+def build_nc_operator_kernel_payload(
+    lhs: MExpr,
+    rhs: MExpr,
+    *,
+    comm_specs: list[tuple[str, str, int, MExpr]] | None = None,
+    scalars: set[str] | None = None,
+    self_adjoint: set[str] | None = None,
+    idempotent_ops: set[str] | None = None,
+    nilpotent_ops: set[str] | None = None,
+) -> dict[str, object]:
+    """Compile an operator identity over Q[i] + scalar ring into an independent
+    `cert-arith:nc_operator` payload verified by BOTH Python & Rust kernels!"""
+
+    def _ser(poly: ComplexNCPoly) -> list[dict[str, object]]:
+        return [
+            {
+                "re": {"__rat__": f"{re_v.numerator}/{re_v.denominator}"},
+                "im": {"__rat__": f"{im_v.numerator}/{im_v.denominator}"},
+                "scalars": list(sc),
+                "word": list(wd),
+            }
+            for (sc, wd), (re_v, im_v) in sorted(poly.items())
+        ]
+
+    rels_json = []
+    for u, v, sign, rhs_e in comm_specs or []:
+        rpoly = expand_complex_nc(rhs_e, scalars=scalars, self_adjoint=self_adjoint)
+        rels_json.append({"left": u, "right": v, "sign": sign, "rhs": _ser(rpoly)})
+
+    return {
+        "arith_kind": "nc_operator",
+        "relations": rels_json,
+        "idempotent_ops": sorted(idempotent_ops or ()),
+        "nilpotent_ops": sorted(nilpotent_ops or ()),
+        "lhs_terms": _ser(expand_complex_nc(lhs, scalars=scalars, self_adjoint=self_adjoint)),
+        "rhs_terms": _ser(expand_complex_nc(rhs, scalars=scalars, self_adjoint=self_adjoint)),
+    }

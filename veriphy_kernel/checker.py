@@ -614,6 +614,22 @@ class PhysLiteChecker:
         elif rule == "InductionNat":
             base_fact = self._get_fact(step["base_step"])
             ind_fact = self._get_fact(step["inductive_step"])
+            # Structural check: if prop_template + var_name provided, verify base_step matches P(0)
+            # and inductive_step matches P(k) -> P(k+1) syntactically!
+            if "prop_template" in step:
+                tmpl = str(step["prop_template"])
+                vname = str(step.get("var_name", "n"))
+                expected_base = tmpl.replace(f"{{{vname}}}", "0")
+                expected_step_lhs = tmpl.replace(f"{{{vname}}}", "k")
+                expected_step_rhs = tmpl.replace(f"{{{vname}}}", "k+1")
+                if base_fact.prop != expected_base:
+                    raise KernelError(
+                        f"InductionNat base-case mismatch: expected '{expected_base}', got '{base_fact.prop}'"
+                    )
+                if expected_step_lhs not in ind_fact.prop or expected_step_rhs not in ind_fact.prop:
+                    raise KernelError(
+                        f"InductionNat inductive-step mismatch: expected '{expected_step_lhs} -> {expected_step_rhs}', got '{ind_fact.prop}'"
+                    )
             prov.merge(base_fact.provenance)
             prov.merge(ind_fact.provenance)
             prov.add(

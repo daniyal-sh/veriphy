@@ -83,8 +83,16 @@ def verify_lean4_certificate(cert: dict[str, Any]) -> dict[str, Any]:
             raise Lean4AdapterError("Live Lean 4 verification requested, but `lake` is not installed on PATH")
 
         check_file = Path(str(payload["lean_file"]))
+        if not check_file.exists():
+            raise Lean4AdapterError(f"Missing Lean source file: {check_file}")
+        lean_src = check_file.read_text(encoding="utf-8")
+        decl_name = str(payload["declaration"])
+        mod_name = str(payload["module"])
+        fq_decl = decl_name if "." in decl_name else f"{mod_name}.{decl_name}"
+        probe_src = lean_src + f"\n#print axioms {fq_decl}\n"
         proc = subprocess.run(
-            [lake_bin, "env", "lean", str(check_file)],
+            [lake_bin, "env", "lean", "--stdin"],
+            input=probe_src,
             cwd=str(project_dir),
             capture_output=True,
             text=True,
@@ -93,6 +101,10 @@ def verify_lean4_certificate(cert: dict[str, Any]) -> dict[str, Any]:
         )
         if proc.returncode != 0:
             raise Lean4AdapterError(f"Lean 4 live check failed:\n{proc.stderr or proc.stdout}")
+        combined_out = (proc.stdout or "") + "\n" + (proc.stderr or "")
+        for banned in BANNED_LEAN4_AXIOMS:
+            if banned in combined_out:
+                raise Lean4AdapterError(f"Lean 4 live kernel output reported forbidden axiom '{banned}':\n{combined_out}")
         live_checked = True
     elif mode != "attestation":
         raise Lean4AdapterError(f"Unsupported Lean 4 verification_mode: {mode!r}")

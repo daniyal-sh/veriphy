@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from veriphy.expr_lang import (
+    FIXED_MATH_CONSTS,
     BinOp,
     Call,
     MExpr,
@@ -24,6 +25,7 @@ from veriphy.expr_lang import (
     Sym,
     Tensor,
     UnaryOp,
+    alpha_canonicalize,
     format_mexpr,
     mexpr_to_kernel_expr,
     parse_math_expr,
@@ -78,15 +80,49 @@ class RewriteRule:
         )
 
 
-def _pattern_match(pattern: MExpr, target: MExpr, bindings: dict[str, MExpr]) -> dict[str, MExpr] | None:
-    """Match pattern `MExpr` (where single/short Sym names act as metavariables) against `target`."""
+def _is_pattern_var(name: str, explicit_qvars: bool) -> bool:
+    """Determine whether a Sym in a rewrite rule acts as a wildcard metavariable.
+
+    - If the rule uses explicit `?a` syntax, ONLY `?`-prefixed symbols are metavariables
+      (so constants like `c`, `hbar`, `pi`, `m` match literally!).
+    - Otherwise (legacy shorthand rules), fixed constants in `FIXED_MATH_CONSTS` still
+      match literally while ordinary symbols act as pattern variables.
+    """
+    if name.startswith("?"):
+        return True
+    if explicit_qvars:
+        return False
+    return name not in FIXED_MATH_CONSTS
+
+
+def _has_qvars(e: MExpr) -> bool:
+    if isinstance(e, Sym):
+        return e.name.startswith("?")
+    if isinstance(e, UnaryOp):
+        return _has_qvars(e.operand)
+    if isinstance(e, BinOp):
+        return _has_qvars(e.left) or _has_qvars(e.right)
+    if isinstance(e, Call):
+        return any(_has_qvars(a) for a in e.args)
+    return False
+
+
+def _pattern_match(
+    pattern: MExpr,
+    target: MExpr,
+    bindings: dict[str, MExpr],
+    *,
+    explicit_qvars: bool = False,
+) -> dict[str, MExpr] | None:
+    """Match pattern `MExpr` against `target`, respecting `?var` vs fixed constants."""
     if isinstance(pattern, Sym):
-        # Pattern variable binding (consistency checked if repeated!)
-        if pattern.name in bindings:
-            return bindings if bindings[pattern.name] == target else None
-        out = dict(bindings)
-        out[pattern.name] = target
-        return out
+        if _is_pattern_var(pattern.name, explicit_qvars):
+            if pattern.name in bindings:
+                return bindings if bindings[pattern.name] == target else None
+            out = dict(bindings)
+            out[pattern.name] = target
+            return out
+        return bindings if isinstance(target, Sym) and pattern.name == target.name else None
     if isinstance(pattern, Num):
         return bindings if isinstance(target, Num) and pattern.value == target.value else None
     if isinstance(pattern, Tensor):
@@ -94,20 +130,20 @@ def _pattern_match(pattern: MExpr, target: MExpr, bindings: dict[str, MExpr]) ->
     if isinstance(pattern, UnaryOp):
         if not isinstance(target, UnaryOp) or pattern.op != target.op:
             return None
-        return _pattern_match(pattern.operand, target.operand, bindings)
+        return _pattern_match(pattern.operand, target.operand, bindings, explicit_qvars=explicit_qvars)
     if isinstance(pattern, BinOp):
         if not isinstance(target, BinOp) or pattern.op != target.op:
             return None
-        b1 = _pattern_match(pattern.left, target.left, bindings)
+        b1 = _pattern_match(pattern.left, target.left, bindings, explicit_qvars=explicit_qvars)
         if b1 is None:
             return None
-        return _pattern_match(pattern.right, target.right, b1)
+        return _pattern_match(pattern.right, target.right, b1, explicit_qvars=explicit_qvars)
     if isinstance(pattern, Call):
         if not isinstance(target, Call) or pattern.fn != target.fn or len(pattern.args) != len(target.args):
             return None
         cur = bindings
         for pa, ta in zip(pattern.args, target.args):
-            nxt = _pattern_match(pa, ta, cur)
+            nxt = _pattern_match(pa, ta, cur, explicit_qvars=explicit_qvars)
             if nxt is None:
                 return None
             cur = nxt
@@ -137,13 +173,14 @@ def _one_step_neighbors(
 
     # 1. Root matches
     for r in rules:
-        m_fwd = _pattern_match(r.lhs, expr, {})
+        eqv = _has_qvars(r.lhs) or _has_qvars(r.rhs)
+        m_fwd = _pattern_match(r.lhs, expr, {}, explicit_qvars=eqv)
         if m_fwd is not None:
             after = subst_mexpr(r.rhs, m_fwd)
             if after != expr:
                 out.append(RewriteTraceStep(expr, after, r, False, m_fwd, path))
         if r.bidirectional:
-            m_rev = _pattern_match(r.rhs, expr, {})
+            m_rev = _pattern_match(r.rhs, expr, {}, explicit_qvars=eqv)
             if m_rev is not None:
                 after = subst_mexpr(r.lhs, m_rev)
                 if after != expr:
@@ -219,13 +256,199 @@ STANDARD_RING_RULES: list[RewriteRule] = [
 ]
 
 
-class ProofProducingEGraph:
-    """Bidirectional equality saturation searcher with shortest-proof extraction.
+# ---------------------------------------------------------------------------
+# True Union-Find Slotted E-Graph with Hash-Consing & Congruence Closure
+# ---------------------------------------------------------------------------
 
-    Maintains equivalence classes with explicit edge witnesses and performs
-    bidirectional BFS / saturation from both `start` and `goal` so deep
-    algebraic equivalences are found quickly with minimal proof length.
+
+@dataclass(frozen=True)
+class ENode:
+    """Hash-consed e-node whose children are canonical e-class IDs."""
+
+    op: str
+    children: tuple[int, ...] = ()
+
+
+class SlottedEGraph:
+    """True union-find equality saturation engine with slotted binder alpha-equivalence.
+
+    Maintains:
+      - Union-find over e-classes with hash-consed `ENode`s and congruence-closure `rebuild()`
+      - Explicit `?var` e-matching over e-classes (respecting fixed constants like `c`, `hbar`, `pi`)
+      - Slotted alpha-canonicalization of bound variables (`integral`, `sum`, `forall`, `limit`)
     """
+
+    def __init__(self) -> None:
+        self.parent: list[int] = []
+        self.classes: dict[int, set[ENode]] = {}
+        self.hashcons: dict[ENode, int] = {}
+        self.worklist: list[int] = []
+
+    def find(self, cid: int) -> int:
+        while self.parent[cid] != cid:
+            self.parent[cid] = self.parent[self.parent[cid]]
+            cid = self.parent[cid]
+        return cid
+
+    def _canon_node(self, node: ENode) -> ENode:
+        return ENode(node.op, tuple(self.find(c) for c in node.children))
+
+    def add_node(self, node: ENode) -> int:
+        cn = self._canon_node(node)
+        if cn in self.hashcons:
+            return self.find(self.hashcons[cn])
+        cid = len(self.parent)
+        self.parent.append(cid)
+        self.classes[cid] = {cn}
+        self.hashcons[cn] = cid
+        return cid
+
+    def add_expr(self, expr: MExpr) -> int:
+        """Add an `MExpr` (slotted-alpha-canonicalized) into the e-graph and return its e-class ID."""
+        ce = alpha_canonicalize(expr)
+        return self._add_canon(ce)
+
+    def _add_canon(self, e: MExpr) -> int:
+        if isinstance(e, Num):
+            return self.add_node(ENode(f"num:{e.value.numerator}/{e.value.denominator}"))
+        if isinstance(e, Sym):
+            return self.add_node(ENode(f"sym:{e.name}"))
+        if isinstance(e, Tensor):
+            idx_s = ",".join(str(i) for i in e.indices)
+            return self.add_node(ENode(f"ten:{e.name}[{idx_s}]"))
+        if isinstance(e, UnaryOp):
+            return self.add_node(ENode(f"un:{e.op}", (self._add_canon(e.operand),)))
+        if isinstance(e, BinOp):
+            return self.add_node(ENode(f"bin:{e.op}", (self._add_canon(e.left), self._add_canon(e.right))))
+        if isinstance(e, Call):
+            return self.add_node(ENode(f"call:{e.fn}", tuple(self._add_canon(a) for a in e.args)))
+        raise TypeError(f"Unsupported MExpr in SlottedEGraph: {e!r}")
+
+    def union(self, a: int, b: int) -> int:
+        ra, rb = self.find(a), self.find(b)
+        if ra == rb:
+            return ra
+        if len(self.classes[ra]) < len(self.classes[rb]):
+            ra, rb = rb, ra
+        self.parent[rb] = ra
+        self.classes[ra] |= self.classes.pop(rb)
+        self.worklist.append(ra)
+        return ra
+
+    def rebuild(self) -> None:
+        """Restore hash-consing and congruence invariants after unions."""
+        while self.worklist:
+            self.worklist.clear()
+            new_hc: dict[ENode, int] = {}
+            merges: list[tuple[int, int]] = []
+            for cid, nodes in list(self.classes.items()):
+                rcid = self.find(cid)
+                new_nodes: set[ENode] = set()
+                for nd in nodes:
+                    cn = self._canon_node(nd)
+                    new_nodes.add(cn)
+                    if cn in new_hc:
+                        if self.find(new_hc[cn]) != rcid:
+                            merges.append((new_hc[cn], rcid))
+                    else:
+                        new_hc[cn] = rcid
+                self.classes[rcid] = new_nodes
+            self.hashcons = new_hc
+            for u, v in merges:
+                self.union(u, v)
+
+    def ematch(
+        self,
+        pat: MExpr,
+        cid: int,
+        subst: dict[str, int],
+        *,
+        explicit_qvars: bool,
+    ) -> list[dict[str, int]]:
+        rcid = self.find(cid)
+        if isinstance(pat, Sym) and _is_pattern_var(pat.name, explicit_qvars):
+            if pat.name in subst:
+                return [subst] if self.find(subst[pat.name]) == rcid else []
+            ns = dict(subst)
+            ns[pat.name] = rcid
+            return [ns]
+
+        results: list[dict[str, int]] = []
+        for nd in self.classes.get(rcid, ()):
+            if isinstance(pat, Num) and nd.op == f"num:{pat.value.numerator}/{pat.value.denominator}":
+                results.append(subst)
+            elif isinstance(pat, Sym) and nd.op == f"sym:{pat.name}":
+                results.append(subst)
+            elif isinstance(pat, UnaryOp) and nd.op == f"un:{pat.op}" and len(nd.children) == 1:
+                results.extend(self.ematch(pat.operand, nd.children[0], subst, explicit_qvars=explicit_qvars))
+            elif isinstance(pat, BinOp) and nd.op == f"bin:{pat.op}" and len(nd.children) == 2:
+                for s1 in self.ematch(pat.left, nd.children[0], subst, explicit_qvars=explicit_qvars):
+                    results.extend(self.ematch(pat.right, nd.children[1], s1, explicit_qvars=explicit_qvars))
+            elif isinstance(pat, Call) and nd.op == f"call:{pat.fn}" and len(nd.children) == len(pat.args):
+                cur = [subst]
+                for pa, ch in zip(pat.args, nd.children):
+                    nxt = []
+                    for s0 in cur:
+                        nxt.extend(self.ematch(pa, ch, s0, explicit_qvars=explicit_qvars))
+                    cur = nxt
+                    if not cur:
+                        break
+                results.extend(cur)
+        return results
+
+    def _instantiate(self, pat: MExpr, subst: dict[str, int], *, explicit_qvars: bool) -> int:
+        if isinstance(pat, Sym) and _is_pattern_var(pat.name, explicit_qvars):
+            return self.find(subst[pat.name])
+        if isinstance(pat, Num):
+            return self.add_node(ENode(f"num:{pat.value.numerator}/{pat.value.denominator}"))
+        if isinstance(pat, Sym):
+            return self.add_node(ENode(f"sym:{pat.name}"))
+        if isinstance(pat, UnaryOp):
+            return self.add_node(ENode(f"un:{pat.op}", (self._instantiate(pat.operand, subst, explicit_qvars=explicit_qvars),)))
+        if isinstance(pat, BinOp):
+            return self.add_node(ENode(f"bin:{pat.op}", (
+                self._instantiate(pat.left, subst, explicit_qvars=explicit_qvars),
+                self._instantiate(pat.right, subst, explicit_qvars=explicit_qvars),
+            )))
+        if isinstance(pat, Call):
+            return self.add_node(ENode(f"call:{pat.fn}", tuple(self._instantiate(a, subst, explicit_qvars=explicit_qvars) for a in pat.args)))
+        raise TypeError(f"Cannot instantiate {pat!r}")
+
+    def saturate(self, rules: list[RewriteRule], *, max_iters: int = 8, max_nodes: int = 4000) -> int:
+        """Run equality saturation up to fixed point or node budget; return iterations executed."""
+        for it in range(max_iters):
+            if len(self.hashcons) >= max_nodes:
+                return it
+            matches: list[tuple[int, MExpr, dict[str, int], bool]] = []
+            cids = list(self.classes.keys())
+            for r in rules:
+                eqv = _has_qvars(r.lhs) or _has_qvars(r.rhs)
+                for cid in cids:
+                    for s in self.ematch(r.lhs, cid, {}, explicit_qvars=eqv):
+                        matches.append((cid, r.rhs, s, eqv))
+                    if r.bidirectional:
+                        for s in self.ematch(r.rhs, cid, {}, explicit_qvars=eqv):
+                            matches.append((cid, r.lhs, s, eqv))
+            prev_n = len(self.hashcons)
+            prev_c = len(self.classes)
+            for cid, rhs_pat, subst, eqv in matches:
+                if len(self.hashcons) >= max_nodes:
+                    break
+                rhs_id = self._instantiate(rhs_pat, subst, explicit_qvars=eqv)
+                self.union(cid, rhs_id)
+            self.rebuild()
+            if len(self.hashcons) == prev_n and len(self.classes) == prev_c:
+                return it + 1
+        return max_iters
+
+    def equiv(self, a: MExpr | int, b: MExpr | int) -> bool:
+        id_a = a if isinstance(a, int) else self.add_expr(a)
+        id_b = b if isinstance(b, int) else self.add_expr(b)
+        return self.find(id_a) == self.find(id_b)
+
+
+class ProofProducingEGraph:
+    """Slotted equality saturation + shortest-proof extraction emitting `phys-lite` certificates."""
 
     def __init__(self, rules: list[RewriteRule] | None = None, *, include_ring_rules: bool = True) -> None:
         self.rules: list[RewriteRule] = []
@@ -233,6 +456,14 @@ class ProofProducingEGraph:
             self.rules.extend(STANDARD_RING_RULES)
         if rules:
             self.rules.extend(rules)
+
+    def check_saturated_equiv(self, lhs: MExpr, rhs: MExpr, *, max_iters: int = 8) -> bool:
+        """Fast equivalence check via full union-find slotted e-graph saturation."""
+        eg = SlottedEGraph()
+        id_l = eg.add_expr(lhs)
+        id_r = eg.add_expr(rhs)
+        eg.saturate(self.rules, max_iters=max_iters)
+        return eg.find(id_l) == eg.find(id_r)
 
     def prove_equiv(
         self,
@@ -242,7 +473,9 @@ class ProofProducingEGraph:
         max_nodes: int = 1500,
         max_depth: int = 8,
     ) -> list[RewriteTraceStep] | None:
-        """Search for a shortest concrete rewrite sequence from `lhs` to `rhs`."""
+        """Search for a shortest concrete rewrite sequence from `lhs` to `rhs` (slotted alpha-canonicalized)."""
+        lhs = alpha_canonicalize(lhs)
+        rhs = alpha_canonicalize(rhs)
         if lhs == rhs:
             return []
 

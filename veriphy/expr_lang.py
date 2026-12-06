@@ -248,10 +248,48 @@ _MTOK_RE = re.compile(
     (?P<WS>[ \t\r\n]+)
   | (?P<OP>~>|<=|>=|!=|==|[+\-*/^=<>,()\[\]†])
   | (?P<NUM>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)
-  | (?P<ID>[A-Za-z_α-ωΑ-Ω][A-Za-z0-9_α-ωΑ-Ω]*)
+  | (?P<ID>\??[A-Za-z_α-ωΑ-Ω][A-Za-z0-9_α-ωΑ-Ω]*)
     """,
     re.VERBOSE,
 )
+
+# Physical/mathematical constants that are NEVER wildcards unless prefixed with `?`
+FIXED_MATH_CONSTS = frozenset({"pi", "hbar", "c", "G", "e", "i", "k_B", "eps0", "mu0"})
+
+
+def alpha_canonicalize(expr: MExpr, depth: int = 0) -> MExpr:
+    """Slotted/nominal alpha-canonicalization of bound variables in `integral`, `sum`, `forall`, `limit`.
+
+    Guarantees `integral(x, 0, 1, x^2)` and `integral(y, 0, 1, y^2)` share the exact same
+    canonical representation (`integral(_s0, 0, 1, _s0^2)`).
+    """
+    if isinstance(expr, (Num, Sym, Tensor)):
+        return expr
+    if isinstance(expr, UnaryOp):
+        return UnaryOp(expr.op, alpha_canonicalize(expr.operand, depth))
+    if isinstance(expr, BinOp):
+        return BinOp(expr.op, alpha_canonicalize(expr.left, depth), alpha_canonicalize(expr.right, depth))
+    if isinstance(expr, Call):
+        if expr.fn in ("integral", "sum") and len(expr.args) == 4 and isinstance(expr.args[0], Sym):
+            vname = expr.args[0].name
+            slot = Sym(f"_s{depth}")
+            lo = alpha_canonicalize(expr.args[1], depth)
+            hi = alpha_canonicalize(expr.args[2], depth)
+            body = alpha_canonicalize(subst_mexpr(expr.args[3], {vname: slot}), depth + 1)
+            return Call(expr.fn, (slot, lo, hi, body))
+        if expr.fn == "forall" and len(expr.args) == 2 and isinstance(expr.args[0], Sym):
+            vname = expr.args[0].name
+            slot = Sym(f"_s{depth}")
+            body = alpha_canonicalize(subst_mexpr(expr.args[1], {vname: slot}), depth + 1)
+            return Call(expr.fn, (slot, body))
+        if expr.fn == "limit" and len(expr.args) == 3 and isinstance(expr.args[0], Sym):
+            vname = expr.args[0].name
+            slot = Sym(f"_s{depth}")
+            tgt = alpha_canonicalize(expr.args[1], depth)
+            body = alpha_canonicalize(subst_mexpr(expr.args[2], {vname: slot}), depth + 1)
+            return Call(expr.fn, (slot, tgt, body))
+        return Call(expr.fn, tuple(alpha_canonicalize(a, depth) for a in expr.args))
+    return expr
 
 
 def _lex_math(src: str) -> list[tuple[str, str]]:
