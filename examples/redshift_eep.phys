@@ -1,0 +1,65 @@
+// Benchmark 2: Weak-Field Gravitational Redshift (Absolute Time vs. EEP)
+// Demonstrates:
+//   - Proper contrast: Newtonian Absolute Time (alpha = -1) vs. EEP Metric Theories (alpha = 0)
+//   - Exact Lagrange remainder certification + operating-point Omega box discharge
+//   - Parametric diffeomorphism invariance (grounding linter)
+//   - Live DAG circularity detection on standard IGS Galileo clock products vs. Delva 2018 differential fit
+
+theory NewtonianAbsoluteTime [tags: [Newtonian_absolute_time]] {
+  const AbsoluteClockRatio : Real = 0
+  postulate newtonian_universal_clock : "Universal absolute time flows identically at all potentials (alpha = -1)"
+  derive null_redshift : "Delta_f / f = 0" by phys-lite(exact_null)
+}
+
+theory EEP_MetricTheory [tags: [EEP_gravitational_redshift, GR_weak_field_orbit_ephemeris]] {
+  const ProperTimeRatio : Real
+  postulate einstein_equivalence_principle : "Local Position Invariance: ideal clocks measure proper time along worldlines"
+  postulate static_weak_field_metric : "Static weak-field metric with dimensionless potential u = DeltaPhi / c^2"
+  derive weak_field_redshift : "Delta_f / f = (1 + 0)*DeltaPhi/c^2 with certified Lagrange remainder" by phys-lite(weak_field_lagrange, alpha=0)
+}
+
+experiment WeakField_Redshift {
+  raw published_redshift_records from "data/published/redshift_benchmarks.json" [provenance_truncated: true]
+
+  calibration pound_snider_tower_cal {
+    height_m: 22.5,
+    local_g_m_s2: 9.8038,
+    thermal_doppler_per_K: 2.2e-15
+  }
+
+  reduce pound_snider_1965_inverted from published_redshift_records {
+    policy: "up_down_inversion_two_way_ratio",
+    introduces: ["linear_thermal_gradient_cancellation"],
+    theory_deps: ["SR_second_order_doppler"]
+  }
+
+  reduce galileo_igs_standard_orbit from published_redshift_records {
+    policy: "igs_mgex_standard_clock_product",
+    introduces: ["iers_2010_clock_conventions"],
+    theory_deps: ["EEP_gravitational_redshift", "GR_weak_field_orbit_ephemeris"]
+  }
+
+  reduce galileo_delva_differential_alpha from published_redshift_records {
+    policy: "delva_2018_uncorrected_clock_fit",
+    introduces: ["srp_orbit_modeling", "clock_drift_polynomial_detrend"],
+    theory_deps: ["SR_second_order_doppler", "Newtonian_J2_gravity_potential"]
+  }
+}
+
+bridge EEP_PoundSnider : EEP_MetricTheory -> WeakField_Redshift.pound_snider_1965_inverted {
+  using weak_field_redshift
+  operating_box {
+    u: [24520/10000000000000000000, 24530/10000000000000000000]
+  }
+  predict alpha_eep = 0
+  test interval_gaussian(stat=0.0076, sys=0.0100)
+}
+
+bridge EEP_Galileo_Clean : EEP_MetricTheory -> WeakField_Redshift.galileo_delva_differential_alpha {
+  using weak_field_redshift
+  operating_box {
+    u: [401/1000000000000, 403/1000000000000]
+  }
+  predict alpha_eep = 0
+  test interval_gaussian(stat=4.5e-6, sys=2.44e-5)
+}

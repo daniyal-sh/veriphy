@@ -1,0 +1,4 @@
+# Preserve exact byte-for-byte SHA-256 hashes of pinned empirical datasets across OSes
+data/** binary
+*.wasm binary
+*.gz binary

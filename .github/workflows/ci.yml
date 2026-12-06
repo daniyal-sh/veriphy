@@ -1,0 +1,45 @@
+name: veriphy CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-suite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pytest
+      - name: Run full pytest suite (kernel soundness, real Delft 2015, real LIGO GW150914, WASM, LSP, KG)
+        run: python -m pytest -v
+      - name: Run CLI demo
+        run: python -m veriphy.cli demo
+
+  rust-dual-checker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python package
+        run: pip install -e .
+      - name: Build & test independent Rust certificate checker
+        working-directory: veriphy-kernel-rs
+        run: |
+          cargo test --verbose
+          cargo build --release
+      - name: Cross-verify Python kernel <-> Rust kernel parity
+        run: python scripts/cross_check_kernels.py veriphy-kernel-rs/target/release/veriphy-kernel-rs

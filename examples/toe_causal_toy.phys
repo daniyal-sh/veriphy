@@ -1,0 +1,25 @@
+// Benchmark 3: Rival Candidate Pre-Geometric ToE with a Tracked Conjecture (C)
+// Demonstrates testing a novel theory that does NOT assume GR or smooth spacetime fundamentally:
+//   - Starts from dimensionless discrete causal graph postulates
+//   - Inserts an explicit quantitatively typed Conjecture (C) for its continuum limit (alpha = +0.05)
+//   - Channel 1 flags CONDITIONAL(1_conjecture), while Channel 4 STILL falsifies it (>2000 sigma) on Galileo 5/6!
+
+theory DiscreteCausalToy [tags: [DiscreteCausalToy]] {
+  sort CausalGraph [traits: [DiscreteOntology]]
+  const EffectiveAlpha : Real = 5/100
+
+  postulate causal_poset_dynamics : "Fundamental ontology is a dimensionless locally finite causal partial order"
+  postulate discrete_clock_ticks : "Physical clocks count maximal causal chain steps along worldline subgraphs"
+  conjecture causal_graph_continuum_limit : "Coarse-graining the causal graph at L >> l_P yields an effective static metric with LPI anomaly alpha = +0.05"
+
+  derive toy_redshift_prediction : "Delta_f / f = (1 + 0.05)*DeltaPhi/c^2 (conditional on continuum limit conjecture)" by phys-lite(weak_field_lagrange, alpha=5/100)
+}
+
+bridge ToyToE_on_Galileo : DiscreteCausalToy -> WeakField_Redshift.galileo_delva_differential_alpha {
+  using toy_redshift_prediction
+  operating_box {
+    u: [401/1000000000000, 403/1000000000000]
+  }
+  predict alpha_eep = 5/100
+  test interval_gaussian(stat=4.5e-6, sys=2.44e-5)
+}

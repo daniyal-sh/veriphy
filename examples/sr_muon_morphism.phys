@@ -1,0 +1,43 @@
+// Benchmark 6: Special Relativity & Formal Inter-Theory Morphism (`SR -> Galilean`)
+// Tests GalileanRelativity vs. SpecialRelativity on Bailey et al. (1977) CERN Muon Storage Ring (gamma = 29.33)
+// AND machine-checks the formal `limit` morphism `SR -> Galilean` with certified Lagrange remainders on |v/c| <= 0.01!
+
+theory GalileanRelativity [tags: [GalileanRelativity]] {
+  const ProperLifetime : Real
+  postulate universal_galilean_time : "Clock rate is invariant under velocity boosts: tau_lab = tau_0"
+  derive muon_lifetime : "Predicts undilated lifetime tau_lab = 2.197 us at gamma = 29.33" by phys-lite(sr_lorentz_time_dilation, galilean_null=true)
+}
+
+theory SpecialRelativity [tags: [SpecialRelativity]] {
+  const ProperLifetime : Real
+  postulate invariance_of_c : "Speed of light c is invariant across all inertial frames"
+  postulate clock_hypothesis : "Proper time along a worldline depends only on instantaneous speed: dtau = dt / gamma(v)"
+  derive muon_lifetime : "Predicts dilated lifetime tau_lab = gamma * tau_0 = 64.44 us at gamma = 29.33" by phys-lite(sr_lorentz_time_dilation, gamma=2933/100, gamma_err=1/100)
+}
+
+morphism SR_reduces_to_Galilean : SpecialRelativity -> GalileanRelativity {
+  kind: "limit",
+  regime: "|v/c| <= 1/100",
+  statement: "For all |v/c| <= 0.01, |gamma(v) - 1| <= 1e-4 and |(K_SR - K_Newt)/K_Newt| <= 1e-4 (certified Lagrange remainder)",
+  verify by phys-lite(morphism_sr_to_galilean, beta_max=1/100, claimed_time_rem=1/10000, claimed_ke_rem=1/10000)
+}
+
+experiment CERN_Muon_Storage_Ring {
+  raw bailey_1977_records from "data/published/classic_benchmarks.json" [provenance_truncated: true]
+
+  reduce bailey_1977_magic_momentum from bailey_1977_records {
+    policy: "bailey_1977_nature_268_301_combined",
+    introduces: ["magic_gamma_electric_field_cancellation"],
+    theory_deps: []
+  }
+}
+
+bridge Galilean_Muons : GalileanRelativity -> CERN_Muon_Storage_Ring.bailey_1977_magic_momentum {
+  using muon_lifetime
+  test muon_storage_ring()
+}
+
+bridge SR_Muons : SpecialRelativity -> CERN_Muon_Storage_Ring.bailey_1977_magic_momentum {
+  using muon_lifetime
+  test muon_storage_ring()
+}

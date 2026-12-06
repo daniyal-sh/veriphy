@@ -1,0 +1,14 @@
+[package]
+name = "veriphy-kernel-rs"
+version = "0.2.0"
+edition = "2021"
+description = "Second independent certificate verifier for veriphy.cert.v1 (De Bruijn dual-checker guarantee)"
+license = "MIT"
+
+[dependencies]
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"

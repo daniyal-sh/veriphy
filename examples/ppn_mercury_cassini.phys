@@ -1,0 +1,73 @@
+// Benchmark 4: Beyond-EEP General Relativity (Mercury Perihelion + Cassini Shapiro Delay)
+// Contrasts NewtonianGravity vs. GeneralRelativity (gamma=1, beta=1) vs. BransDicke(omega=500 & 50000)
+// Exercises:
+//   - Exact cert-arith PPN rational intervals (pi cancels identically in Mercury formula!)
+//   - Channel 2: 4th-order Yoshida Symplectic 1PN Orbit Integrator (energy + dt/2 convergence)
+//   - Layered Experiment DAG tagging Newtonian N-body planetary subtraction assumptions
+//   - Joint 2D PPN (gamma, beta) constraint & Brans-Dicke lower bound omega_BD > 40,000
+
+theory NewtonianGravity [tags: [Newtonian_gravity]] {
+  const PPN_Observable : Real
+  postulate inverse_square_force : "F = -G*M*m / r^2 in flat Euclidean 3-space (gamma = 0, beta = 0)"
+  derive ppn_pred : "Predicts 0 arcsec/century anomalous Mercury precession and Shapiro gamma = 0" by phys-lite(ppn_gr_perihelion_shapiro, gamma=0, beta=0, pure_newtonian_zero=true)
+}
+
+theory GeneralRelativity [tags: [GeneralRelativity, EEP_gravitational_redshift]] {
+  const PPN_Observable : Real
+  postulate einstein_hilbert_action : "S = (c^4 / 16*pi*G) * integral R sqrt(-g) d^4x yields PPN gamma = 1, beta = 1"
+  postulate geodesic_motion : "Free test bodies and light rays follow geodesics of g_mu_nu"
+  derive ppn_pred : "Predicts 42.98 arcsec/century Mercury precession and Shapiro gamma = 1" by phys-lite(ppn_gr_perihelion_shapiro, gamma=1, beta=1)
+}
+
+theory BransDicke_w500 [tags: [BransDicke]] {
+  const PPN_Observable : Real
+  postulate scalar_tensor_action : "Brans-Dicke scalar-tensor gravity with coupling omega = 500 -> gamma = 501/502, beta = 1"
+  derive ppn_pred : "Predicts gamma = 501/502 (gamma - 1 = -1.99e-3) and 42.92 arcsec/century" by phys-lite(ppn_gr_perihelion_shapiro, brans_dicke_omega=500)
+}
+
+theory BransDicke_w50000 [tags: [BransDicke]] {
+  const PPN_Observable : Real
+  postulate scalar_tensor_action : "Brans-Dicke scalar-tensor gravity with coupling omega = 50000 -> gamma = 50001/50002, beta = 1"
+  derive ppn_pred : "Predicts gamma - 1 = -2.0e-5 (still viable against Cassini!)" by phys-lite(ppn_gr_perihelion_shapiro, brans_dicke_omega=50000)
+}
+
+experiment SolarSystem_PPN {
+  raw classic_records from "data/published/classic_benchmarks.json" [provenance_truncated: true]
+
+  reduce mercury_isolated_2body from classic_records {
+    policy: "park_2017_messenger_isolated_2body",
+    introduces: ["newtonian_nbody_outer_planet_subtraction", "solar_quadrupole_J2_calibration"],
+    theory_deps: ["Newtonian_outer_planet_ephemeris"]
+  }
+
+  reduce cassini_2003_shapiro from classic_records {
+    policy: "bertotti_2003_dual_band_doppler",
+    introduces: ["solar_corona_plasma_dispersion_cancellation"],
+    theory_deps: []
+  }
+}
+
+bridge Newton_Mercury : NewtonianGravity -> SolarSystem_PPN.mercury_isolated_2body {
+  using ppn_pred
+  test symplectic_mercury_precession()
+}
+
+bridge GR_Mercury : GeneralRelativity -> SolarSystem_PPN.mercury_isolated_2body {
+  using ppn_pred
+  test symplectic_mercury_precession()
+}
+
+bridge GR_Cassini : GeneralRelativity -> SolarSystem_PPN.cassini_2003_shapiro {
+  using ppn_pred
+  test cassini_shapiro_gamma()
+}
+
+bridge BD500_Cassini : BransDicke_w500 -> SolarSystem_PPN.cassini_2003_shapiro {
+  using ppn_pred
+  test cassini_shapiro_gamma()
+}
+
+bridge BD50000_Cassini : BransDicke_w50000 -> SolarSystem_PPN.cassini_2003_shapiro {
+  using ppn_pred
+  test cassini_shapiro_gamma()
+}

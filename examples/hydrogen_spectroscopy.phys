@@ -1,0 +1,58 @@
+// Benchmark 5: Precision Hydrogen Spectroscopy — Nested Theory Ladder
+// Watch each theory succeed at its scale and fail at the EXACT decimal place where new physics enters:
+//   1. SchrodingerHydrogen : PASSES Balmer/Lyman ratio (5/27), FALSIFIED on 2P fine structure (10,969 MHz)
+//   2. DiracHydrogen       : PASSES Balmer/Lyman, FALSIFIED on 2S_{1/2}-2P_{1/2} Lamb shift (1,057.845 MHz)
+//   3. QED_Hydrogen        : PASSES Balmer/Lyman, fine structure (with Schwinger g-2), AND Lamb shift!
+
+theory SchrodingerHydrogen [tags: [NonRelativisticQM]] {
+  const HydrogenSpectrum : Real
+  postulate nonrel_coulomb_hamiltonian : "H = p^2/(2*mu) - e^2/(4*pi*eps0*r) -> E_n = -R_inf / n^2"
+  derive spectrum : "Exact Balmer/Lyman ratio 5/27; fine structure = 0 MHz; Lamb shift = 0 MHz" by phys-lite(hydrogen_spectroscopy_levels, model="schrodinger")
+}
+
+theory DiracHydrogen [tags: [RelativisticQM]] {
+  const HydrogenSpectrum : Real
+  postulate dirac_coulomb_equation : "(c*alpha.p + beta*m*c^2 - Z*e^2/(4*pi*eps0*r)) psi = E psi"
+  derive spectrum : "Exact Sommerfeld-Dirac fine structure ~10,969 MHz; exact 2S_{1/2}-2P_{1/2} degeneracy (0 MHz Lamb shift)" by phys-lite(hydrogen_spectroscopy_levels, model="dirac")
+}
+
+theory QED_Hydrogen [tags: [QuantumElectrodynamics]] {
+  const HydrogenSpectrum : Real
+  postulate dirac_plus_qed_radiative : "Dirac equation + Schwinger anomalous magnetic moment + Bethe/Uehling radiative Lamb shift"
+  derive spectrum : "Certified QED intervals for fine structure (~10,969.0 MHz) and Lamb shift (~1,057.8 MHz)" by phys-lite(hydrogen_spectroscopy_levels, model="qed")
+}
+
+experiment Hydrogen_Precision_Spectroscopy {
+  raw codata_spectroscopy from "data/published/classic_benchmarks.json" [provenance_truncated: true]
+
+  reduce hydrogen_n1_n2_transitions from codata_spectroscopy {
+    policy: "codata_2022_lundeen_pipkin_1981",
+    introduces: ["recoil_proton_radius_calibration"],
+    theory_deps: []
+  }
+}
+
+bridge Schrod_Balmer : SchrodingerHydrogen -> Hydrogen_Precision_Spectroscopy.hydrogen_n1_n2_transitions {
+  using spectrum
+  test hydrogen_spectral_test(line="balmer_lyman_ratio")
+}
+
+bridge Schrod_FineStruct : SchrodingerHydrogen -> Hydrogen_Precision_Spectroscopy.hydrogen_n1_n2_transitions {
+  using spectrum
+  test hydrogen_spectral_test(line="fine_structure")
+}
+
+bridge Dirac_LambShift : DiracHydrogen -> Hydrogen_Precision_Spectroscopy.hydrogen_n1_n2_transitions {
+  using spectrum
+  test hydrogen_spectral_test(line="lamb_shift")
+}
+
+bridge QED_FineStruct : QED_Hydrogen -> Hydrogen_Precision_Spectroscopy.hydrogen_n1_n2_transitions {
+  using spectrum
+  test hydrogen_spectral_test(line="fine_structure")
+}
+
+bridge QED_LambShift : QED_Hydrogen -> Hydrogen_Precision_Spectroscopy.hydrogen_n1_n2_transitions {
+  using spectrum
+  test hydrogen_spectral_test(line="lamb_shift")
+}

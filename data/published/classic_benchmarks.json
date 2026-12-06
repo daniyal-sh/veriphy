@@ -1,0 +1,85 @@
+{
+  "mercury_perihelion_park_2017": {
+    "citation": "R. S. Park et al., 'Precession of Mercury's Perihelion from Ranging to the MESSENGER Spacecraft', Astron. J. 153, 121 (2017); C. M. Will, Living Rev. Relativ. 17, 4 (2014)",
+    "provenance_truncated": true,
+    "truncation_reason": "Isolated two-body anomalous perihelion precession derived from planetary ephemeris after subtracting ~532 arcsec/century Newtonian N-body planetary perturbations (Jupiter, Venus, Earth, Saturn) and solar oblateness J2.",
+    "gm_sun_m3_s2": 1.3271244004193938e20,
+    "c_m_s": 299792458.0,
+    "semi_major_a_m": 5.790905e10,
+    "eccentricity_e": 0.20563069,
+    "orbits_per_julian_century": 415.20187,
+    "observed_anomalous_precession_arcsec_per_century": 42.9799,
+    "stat_uncertainty_arcsec": 0.0009,
+    "sys_uncertainty_arcsec": 0.0300,
+    "reduction_assumptions": [
+      "newtonian_nbody_outer_planet_subtraction",
+      "solar_quadrupole_J2_2.2e-7_calibration"
+    ]
+  },
+  "cassini_shapiro_bertotti_2003": {
+    "citation": "B. Bertotti, L. Iess, and P. Tortora, 'A test of general relativity using radio links with the Cassini spacecraft', Nature 425, 374-376 (2003)",
+    "provenance_truncated": true,
+    "truncation_reason": "Published PPN gamma constraint from dual-frequency X/Ka-band Doppler tracking during June 2002 Cassini solar conjunction.",
+    "measured_gamma_minus_1": 2.1e-5,
+    "stat_uncertainty": 1.0e-5,
+    "sys_uncertainty": 2.07e-5,
+    "total_uncertainty": 2.3e-5
+  },
+  "hydrogen_spectroscopy_codata": {
+    "citation": "S. R. Lundeen & F. M. Pipkin, Phys. Rev. Lett. 46, 232 (1981); C. G. Parthey et al., Phys. Rev. Lett. 107, 203001 (2011); CODATA 2022",
+    "provenance_truncated": true,
+    "truncation_reason": "Published high-precision atomic hydrogen transition frequency intervals and dimensionless ratios.",
+    "alpha_inv": 137.035999177,
+    "me_c2_over_h_mhz": 1.235589964e14,
+    "me_over_mp": 5.44617021487e-4,
+    "balmer_alpha_to_lyman_alpha_ratio": {
+      "measured": 0.18518519,
+      "stat_sigma": 1.0e-7,
+      "sys_sigma": 1.0e-7,
+      "exact_bohr_ratio": "5/27"
+    },
+    "fine_structure_2p32_2p12_mhz": {
+      "measured": 10969.0416,
+      "stat_sigma": 0.0048,
+      "sys_sigma": 0.0100
+    },
+    "lamb_shift_2s12_2p12_mhz": {
+      "measured": 1057.845,
+      "stat_sigma": 0.009,
+      "sys_sigma": 0.005
+    }
+  },
+  "cern_muon_storage_ring_bailey_1977": {
+    "citation": "J. Bailey et al., 'Measurements of relativistic time dilatation for positive and negative muons in a circular orbit', Nature 268, 301-305 (1977)",
+    "provenance_truncated": true,
+    "truncation_reason": "Published circular-orbit muon storage ring lifetime measurements at magic momentum p = 3.094 GeV/c (gamma = 29.33).",
+    "lorentz_gamma": 29.33,
+    "gamma_uncertainty": 0.01,
+    "muon_rest_lifetime_us": 2.19698,
+    "rest_lifetime_uncertainty_us": 0.00001,
+    "measured_tau_plus_us": 64.419,
+    "stat_uncertainty_plus_us": 0.058,
+    "measured_tau_minus_us": 64.368,
+    "stat_uncertainty_minus_us": 0.029,
+    "combined_measured_tau_us": 64.378,
+    "combined_stat_uncertainty_us": 0.026,
+    "combined_sys_uncertainty_us": 0.030
+  },
+  "gw150914_gwosc": {
+    "citation": "B. P. Abbott et al. (LIGO/Virgo), Phys. Rev. Lett. 116, 061102 (2016) & PRL 116, 221101 (2016); GWOSC GWTC-1-confident v3",
+    "provenance_truncated": false,
+    "gps_start": 1126259447,
+    "gps_merger": 1126259462.4,
+    "duration_s": 32,
+    "sample_rate_hz": 4096,
+    "h1_l1_light_travel_ms": 10.01,
+    "published_h1_l1_lag_ms": 6.9,
+    "luminosity_distance_mpc": 410.0,
+    "redshift_z": 0.09,
+    "symmetric_mass_ratio_eta": 0.247,
+    "h1_path": "data/raw/gw150914/H1_GW150914_32s_4kHz.txt.gz",
+    "h1_sha256": "fefe8717306109460b6c9cff74da6beb9e80ee624824b4b09bdd2c54ce9b4dfc",
+    "l1_path": "data/raw/gw150914/L1_GW150914_32s_4kHz.txt.gz",
+    "l1_sha256": "43d30a710d6ed4a8f27d13f45182f3825cbe99f87287b518618c8ff0e25e0d7c"
+  }
+}

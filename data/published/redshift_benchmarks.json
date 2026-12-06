@@ -1,0 +1,35 @@
+{
+  "pound_snider_1965": {
+    "citation": "R. V. Pound and J. L. Snider, 'Effect of Gravity on Gamma Radiation', Phys. Rev. 140, B788 (1965)",
+    "provenance_truncated": true,
+    "truncation_reason": "Original 1965 Harvard Jefferson Tower gamma-count time series is not publicly archived in machine-readable form; pinned root is the published summary statistic.",
+    "height_m": 22.5,
+    "local_g_m_s2": 9.8038,
+    "c_m_s": 299792458.0,
+    "two_way_factor": 2,
+    "eep_predicted_two_way_shift": 4.905e-15,
+    "measured_ratio_to_eep": 0.9990,
+    "stat_uncertainty_ratio": 0.0076,
+    "sys_uncertainty_ratio": 0.0100,
+    "thermal_2nd_order_doppler_per_K": 2.2e-15,
+    "apparatus_notes": "14.4 keV Fe-57 Mossbauer resonant absorption with Doppler velocity modulation; source/absorber inverted to cancel thermal second-order Doppler systematic."
+  },
+  "galileo_5_6_delva_2018": {
+    "citation": "P. Delva et al., 'Gravitational Redshift Test Using Eccentric Galileo Satellites', Phys. Rev. Lett. 121, 231101 (2018)",
+    "provenance_truncated": true,
+    "truncation_reason": "Summary-statistic benchmark reproducing PRL 121, 231101 (derived from public IGS/MGEX clock and orbit products for GSAT-0201/GSAT-0202 over ~1008 days).",
+    "delta_phi_over_c2_amplitude": 4.02e-10,
+    "measured_alpha": 1.9e-6,
+    "total_uncertainty_alpha": 2.48e-5,
+    "stat_uncertainty_alpha": 4.5e-6,
+    "sys_uncertainty_alpha": 2.44e-5,
+    "igs_reduction_theory_deps": [
+      "IERS_2010_relativistic_clock_corrections",
+      "GR_weak_field_orbit_ephemeris"
+    ],
+    "differential_reduction_theory_deps": [
+      "SR_second_order_doppler",
+      "Newtonian_J2_gravity_potential"
+    ]
+  }
+}

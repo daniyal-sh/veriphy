@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+.venv/
+venv/
+veriphy-kernel-rs/target/
+*.sqlite
+*.db
+data/raw/delft2015/data.zip

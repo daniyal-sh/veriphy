@@ -1,0 +1,48 @@
+// Benchmark 8: Zero-Python General Symbolic Physics purely inside `.phys`!
+// Demonstrates:
+//   - Physical dimensional annotations (`kg`, `m`, `m/s`, `N/m`) checked automatically
+//   - Custom algebraic rewrite rules + `calc` proved by ProofProducingEGraph & verified by veriphy_kernel
+//   - Symbolic Euler-Lagrange variational derivative lifting scoped IBP boundary obligations (Ω)
+//   - Butler-Portugal tensor symmetry zero-contraction (`g[mu, nu] * F[^mu, ^nu] = 0`)
+//   - Non-commutative ladder operator algebra (`comm(a†*a, a†) = a†` under `[a, a†] = 1`)
+//   - Generic lowering straight to RK4 ODE solver (period T = 2*pi) & 1D Schrödinger eigenvalue solver (E_0 = 0.5)
+
+theory GeneralHarmonicPhysics [tags: [ClassicalAndQuantumOscillator]] {
+  const m : Real [dim: "kg"]
+  const k : Real [dim: "N/m"]
+  const q : Real [dim: "m"]
+  const qdot : Real [dim: "m/s"]
+
+  postulate stationary_action : "Physical trajectories extremize S = integral L(q, qdot) dt"
+  postulate canonical_commutation : "Bosonic ladder operators obey [a, a†] = 1"
+
+  rule energy_split : "m * (v1 + v2) = m * v1 + m * v2"
+
+  calc factor_kinetic : "m * (v1 + v2) = v2 * m + m * v1" {
+    mode: "egraph"
+  }
+
+  derive harmonic_eom : "m*qddot + k*q = 0 derived via Euler-Lagrange with lifted IBP Ω" by phys-lite(euler_lagrange, L="(1/2)*m*qdot^2 - (1/2)*k*q^2", q="q", qdot="qdot")
+  derive em_metric_vanish : "Symmetric metric contracted with antisymmetric Faraday tensor vanishes identically" by phys-lite(tensor_identity, lhs="g[mu, nu] * F[^mu, ^nu]", rhs="0")
+  derive ladder_commutator : "[a†*a, a†] = a† modulo [a, a†] = 1" by phys-lite(operator_identity, lhs="comm(dag(a) * a, dag(a))", rhs="dag(a)", comm="a,a†=1")
+}
+
+experiment Oscillator_Benchmarks {
+  raw ref_data from "data/published/classic_benchmarks.json" [provenance_truncated: true]
+
+  reduce unit_oscillator from ref_data {
+    policy: "unit_mass_stiffness_benchmark",
+    introduces: [],
+    theory_deps: []
+  }
+}
+
+bridge Classical_Harmonic_ODE : GeneralHarmonicPhysics -> Oscillator_Benchmarks.unit_oscillator {
+  using harmonic_eom
+  test symbolic_ode(accel="-q", energy="0.5*qdot^2 + 0.5*q^2", observed_period=6.283185, sigma=0.005, t_end=20.0)
+}
+
+bridge Quantum_Harmonic_1D : GeneralHarmonicPhysics -> Oscillator_Benchmarks.unit_oscillator {
+  using ladder_commutator
+  test schrodinger_1d(potential="0.5*x^2", observed_E0=0.5, sigma=0.002)
+}

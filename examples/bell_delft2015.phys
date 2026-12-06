@@ -1,0 +1,72 @@
+// Benchmark 1: Real Delft 2015 Loophole-Free Bell Test (Hensen et al., Nature 526, 682)
+// Contrasts LocalHiddenVariables (composite non-i.i.d. null) vs. StandardQM (noisy Werner family)
+// Demonstrates pluggable backends (lean4 Fine's theorem + phys-lite + cert-arith)
+// and fair-sampling assumption withdrawal across two DAG reductions on the same raw records.
+
+theory LocalHiddenVariables [tags: [LHV_Bell_local]] {
+  sort LHVModel [traits: [PhysicalOntology]]
+  const BellWinProb : Real
+
+  postulate locality : "Spacelike-separated outcome A(a,lambda) is independent of remote setting b" [supported_by: delft_timing_calibration]
+  postulate measurement_independence_tau : "RNG predictability bounded by tau = 1.08e-5"
+
+  derive fines_reduction : "Arbitrary measurable Lambda reduces to convex hull of Fin(16)" by lean4(module="Physlib.QuantumInfo.Bell.FinesTheorem", decl="fines_theorem_chsh")
+  derive chsh_bound : "P(win | past) <= 3/4 + 3*(tau + tau^2)" by phys-lite(chsh_fin16, tau=108/10000000)
+  derive eberhard_bound : "3-outcome Eberhard J <= 0 without fair_sampling" by phys-lite(eberhard_fin81, form="Eberhard")
+}
+
+theory StandardQM [tags: [QuantumMechanics]] {
+  sort Hilbert2x2 [traits: [StarAlgebra, PhysicalOntology]]
+  const BornRule_WinProb : Real
+
+  postulate qm_composite_hilbert : "Bipartite spin-1/2 state lives in C^2 tensor C^2"
+  postulate qm_born_rule : "Outcome probabilities given by Born rule Tr(M_i rho M_i^dag)"
+  postulate werner_noise_nuisance_family : "Prepared state has calibrated Werner visibility V in [0.75, 0.90]"
+
+  derive qm_chsh_interval : "Ideal cos^2(pi/8) = (2+sqrt(2))/4 and noisy P_QM(V) interval" by cert-arith(qm_chsh_interval, visibility_lo=75/100, visibility_hi=90/100)
+}
+
+experiment Delft2015_Bell {
+  raw delft_raw_trials from "data/raw/delft2015/bell_open_data.txt" [doi: "10.4121/UUID:6E19E9B2-4A2D-40B5-8DD3-A660BF3C0A31"]
+
+  calibration delft_timing_calibration {
+    lab_separation_m: 1280.0,
+    rng_predictability_tau: 1.08e-5,
+    readout_window_start_ns: 10620,
+    readout_window_length_ns: 3700
+  }
+
+  reduce heralded_loophole_free from delft_raw_trials {
+    policy: "event_ready_herald_complete_readout",
+    introduces: [],
+    theory_deps: []
+  }
+
+  reduce postselected_coincidence_only from delft_raw_trials {
+    policy: "drop_zero_photon_readouts",
+    introduces: ["fair_sampling"],
+    theory_deps: []
+  }
+
+  interpret {
+    setting_a: "col[7] (random_number_A in {0,1})",
+    setting_b: "col[8] (random_number_B in {0,1})",
+    outcome_x: "+1 if readout_click_A_time in (10620, 14320] else -1",
+    outcome_y: "+1 if readout_click_B_time in (10620, 14320] else -1"
+  }
+}
+
+bridge LHV_LoopholeFree : LocalHiddenVariables -> Delft2015_Bell.heralded_loophole_free {
+  using chsh_bound
+  predict win_prob_upper = "3/4 + 3*(tau + tau^2)"
+  test supermartingale(bet_fraction=1/4, elkouss_wehner=true)
+}
+
+bridge QM_Werner_Delft : StandardQM -> Delft2015_Bell.heralded_loophole_free {
+  using qm_chsh_interval
+  operating_box {
+    V: [75/100, 90/100]
+  }
+  predict win_prob = "(2 + V*sqrt(2))/4"
+  test composite_profile_likelihood(alpha=0.05)
+}
