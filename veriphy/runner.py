@@ -582,6 +582,25 @@ def compile_morphism_cert(morphism: MorphismDecl, theories: dict[str, TheoryDecl
             "claimed_time_rem_bound": {"__rat__": f"{trem.numerator}/{trem.denominator}"},
             "claimed_ke_rel_rem_bound": {"__rat__": f"{krem.numerator}/{krem.denominator}"},
         }
+    elif strategy == "expr_interval":
+        from veriphy.expr_lang import parse_math_expr
+        from veriphy.lowering import mexpr_to_interval_ast
+
+        expr_ast = parse_math_expr(str(args["expr"]))
+        box_dict: dict[str, Any] = {}
+        for k, v in args.items():
+            if k in ("_pos", "expr", "strategy"):
+                continue
+            if isinstance(v, list) and len(v) == 2:
+                box_dict[k] = _rat_box(_to_frac(v[0]), _to_frac(v[1]))
+            else:
+                f = _to_frac(v)
+                box_dict[k] = _rat_box(f, f)
+        step["arith_payload"] = {
+            "arith_kind": "generic_interval_eval",
+            "expr": mexpr_to_interval_ast(expr_ast),
+            "box": box_dict,
+        }
 
     steps.append(step)
     return {
@@ -1547,6 +1566,190 @@ def _execute_bridge_test(
                 **stat,
                 "verdict_tag": f"{stat['status']} ({stat['interval_tension_sigma']:.2f}σ)",
                 "summary": f"obs E0={obs_e0:.5f} vs numeric E0={e0:.5f} ({stat['interval_tension_sigma']:.2f}σ)",
+            },
+        )
+
+    if method == "sparc_rotation_curve":
+        from veriphy.showcases import solve_sparc_rotation_curve
+
+        galaxy = str(targs.get("galaxy", "NGC3198"))
+        model = str(targs.get("model", "mond"))
+        u_lo = float(_to_frac(targs.get("upsilon_lo"), Fraction(3, 10)))
+        u_hi = float(_to_frac(targs.get("upsilon_hi"), Fraction(8, 10)))
+        sp = solve_sparc_rotation_curve(root, galaxy=galaxy, model=model, upsilon_box=(u_lo, u_hi))
+        red_c2 = sp["reduced_chi2"]
+        if red_c2 > 50.0:
+            vtag = f"FALSIFIED (χ²/dof={red_c2:.1f}, BIC={sp['bic']:.0f})"
+        elif red_c2 <= 3.0:
+            vtag = f"CONSISTENT (χ²/dof={red_c2:.2f}, BIC={sp['bic']:.1f})"
+        else:
+            vtag = f"TENSION (χ²/dof={red_c2:.2f}, BIC={sp['bic']:.1f})"
+        return VerificationLedger(
+            claim_name=br.name,
+            theory_name=th.name,
+            experiment_name=br.experiment_name,
+            reduction_id=br.reduction_name,
+            logic_verdict=verdict,
+            compute_channel={
+                **{k: v for k, v in sp.items() if k != "series"},
+                "summary": (
+                    f"SPARC {galaxy} ({model}, Y*∈[{u_lo},{u_hi}]): "
+                    f"χ²={sp['chi2']:.1f}/{sp['dof']} dof, BIC={sp['bic']:.1f}, RMS={sp['rms_residual_kms']:.1f} km/s"
+                ),
+            },
+            measurement_channel=dag_audit,
+            data_channel={
+                "method": f"SPARC real HI/Hα rotation curve composite Y* profile ({galaxy}, Lelli+ 2016)",
+                "galaxy": galaxy,
+                "model": model,
+                "chi2": sp["chi2"],
+                "dof": sp["dof"],
+                "reduced_chi2": red_c2,
+                "bic": sp["bic"],
+                "rms_residual_kms": sp["rms_residual_kms"],
+                "outer_velocity_deficit_kms": sp["outer_velocity_deficit_kms"],
+                "verdict_tag": vtag,
+                "summary": (
+                    f"{galaxy} ({sp['n_points']} pts): χ²={sp['chi2']:.1f} (χ²/dof={red_c2:.2f}), "
+                    f"BIC={sp['bic']:.1f}, RMS={sp['rms_residual_kms']:.1f} km/s, Y*={sp['best_upsilon_disk']:.2f}"
+                ),
+            },
+        )
+
+    if method == "pantheon_plus_cosmology":
+        from veriphy.showcases import solve_pantheon_plus_cosmology
+
+        model = str(targs.get("model", "flat_lcdm"))
+        om = float(_to_frac(targs.get("omega_m"), Fraction(315, 1000)))
+        w0 = float(_to_frac(targs.get("w0"), Fraction(-1, 1)))
+        wa = float(_to_frac(targs.get("wa"), Fraction(0, 1)))
+        pp = solve_pantheon_plus_cosmology(root, model=model, omega_m=om, w0=w0, wa=wa)
+        dc2 = pp["delta_chi2_vs_lcdm"]
+        sq = pp["approx_sqrt_dchi2_vs_lcdm"]
+        if dc2 > 25.0:
+            vtag = f"FALSIFIED (Δχ²={dc2:+.1f}, √Δχ²={sq:.1f}σ)"
+        elif abs(dc2) <= 9.0:
+            vtag = f"CONSISTENT (Δχ²={dc2:+.1f} vs ΛCDM)"
+        else:
+            vtag = f"DISFAVORED (Δχ²={dc2:+.1f}, √Δχ²={sq:.1f}σ)"
+        return VerificationLedger(
+            claim_name=br.name,
+            theory_name=th.name,
+            experiment_name=br.experiment_name,
+            reduction_id=br.reduction_name,
+            logic_verdict=verdict,
+            compute_channel={
+                **{k: v for k, v in pp.items() if k != "binned_hubble"},
+                "summary": (
+                    f"Pantheon+ ({pp['n_hubble_flow_sne']} Hubble-flow SNe Ia, {model}): "
+                    f"χ²_diag={pp['chi2_diag']:.1f}, Δχ²={dc2:+.1f}, quad conv={pp['quadrature_convergence_mag']:.1e} mag"
+                ),
+            },
+            measurement_channel=dag_audit,
+            data_channel={
+                "method": "Pantheon+SH0ES (Brout+ 2022) Hubble-flow SNe Ia with analytical M_B profiling",
+                "model": model,
+                "n_hubble_flow_sne": pp["n_hubble_flow_sne"],
+                "chi2_diag": pp["chi2_diag"],
+                "delta_chi2_vs_lcdm": dc2,
+                "approx_sqrt_dchi2_vs_lcdm": sq,
+                "caveat": pp["caveat"],
+                "verdict_tag": vtag,
+                "summary": f"N={pp['n_hubble_flow_sne']} SNe Ia: χ²_diag={pp['chi2_diag']:.1f}, Δχ²_vs_ΛCDM={dc2:+.1f} (√Δχ²={sq:.1f})",
+            },
+        )
+
+    if method == "kamland_neutrino_spectrum":
+        from veriphy.showcases import solve_kamland_neutrino_spectrum
+
+        model = str(targs.get("model", "oscillation_2flavor"))
+        dm2 = float(_to_frac(targs.get("dm2_ev2"), Fraction(75, 1_000_000)))
+        s2t = float(_to_frac(targs.get("sin2_2theta"), Fraction(857, 1000)))
+        kl = solve_kamland_neutrino_spectrum(root, model=model, dm2_ev2=dm2, sin2_2theta=s2t)
+        dc2 = kl["delta_chi2_vs_oscillation"]
+        sq = kl["approx_sqrt_dchi2_vs_osc"]
+        if dc2 > 100.0:
+            vtag = f"FALSIFIED (Δχ²_P={dc2:+.1f}, √Δχ²={sq:.1f}σ)"
+        elif dc2 > 16.0:
+            vtag = f"DISFAVORED (Δχ²_P={dc2:+.1f}, √Δχ²={sq:.1f}σ)"
+        else:
+            vtag = f"CONSISTENT (χ²_P={kl['poisson_chi2']:.1f}/{kl['dof']} dof)"
+        return VerificationLedger(
+            claim_name=br.name,
+            theory_name=th.name,
+            experiment_name=br.experiment_name,
+            reduction_id=br.reduction_name,
+            logic_verdict=verdict,
+            compute_channel={
+                **{k: v for k, v in kl.items() if k != "series"},
+                "summary": (
+                    f"KamLAND 57-bin Poisson deviance ({model}, ±4% flux nuisance): "
+                    f"obs={kl['total_observed_events']:.0f} vs pred={kl['total_predicted_events']:.1f}, "
+                    f"χ²_P={kl['poisson_chi2']:.1f}, Δχ²={dc2:+.1f}"
+                ),
+            },
+            measurement_channel=dag_audit,
+            data_channel={
+                "method": "KamLAND 4th Result (Gando+ PRD 2011) exact Baker-Cousins Poisson deviance + ±4% flux profile",
+                "model": model,
+                "poisson_chi2": kl["poisson_chi2"],
+                "dof": kl["dof"],
+                "delta_chi2_vs_oscillation": dc2,
+                "approx_sqrt_dchi2_vs_osc": sq,
+                "verdict_tag": vtag,
+                "summary": f"obs={kl['total_observed_events']:.0f}, pred={kl['total_predicted_events']:.1f}, χ²_P={kl['poisson_chi2']:.1f}, Δχ²_vs_osc={dc2:+.1f} ({sq:.2f}σ)",
+            },
+        )
+
+    if method == "hulse_taylor_pulsar":
+        from veriphy.showcases import solve_hulse_taylor_orbital_decay
+
+        model = str(targs.get("model", "gr_quadrupole"))
+        gal_corr = bool(targs.get("galactic_shklovskii", True))
+        omega_bd = float(_to_frac(targs.get("brans_dicke_omega"), Fraction(50, 1)))
+        ht = solve_hulse_taylor_orbital_decay(
+            root,
+            model=model,
+            apply_galactic_shklovskii=gal_corr,
+            brans_dicke_omega=omega_bd,
+        )
+        stat = interval_gaussian_test(
+            observed=ht["pbdot_measured_intrinsic"],
+            stat_sigma=ht["pbdot_stat_err"],
+            sys_sigma=ht["pbdot_sys_err"],
+            pred_interval=(ht["pbdot_predicted"], ht["pbdot_predicted"]),
+            name=br.name,
+        )
+        z = stat["interval_tension_sigma"]
+        if z > 5.0:
+            vtag = f"{'FALSE_TENSION_UNCORRECTED' if (model == 'gr_quadrupole' and not gal_corr) else 'FALSIFIED'} ({z:.1f}σ)"
+        else:
+            vtag = f"CONSISTENT ({z:.2f}σ, ratio={ht['ratio_obs_over_gr']:.4f})"
+        return VerificationLedger(
+            claim_name=br.name,
+            theory_name=th.name,
+            experiment_name=br.experiment_name,
+            reduction_id=br.reduction_name,
+            logic_verdict=verdict,
+            compute_channel={
+                **{k: v for k, v in ht.items() if k != "series"},
+                "summary": (
+                    f"PSR B1913+16 ({model}, gal_shklovskii={gal_corr}): "
+                    f"f(e)={ht['eccentricity_enhancement_f_e']:.5f}, "
+                    f"pred={ht['pbdot_predicted']*1e12:+.4f}e-12 vs meas={ht['pbdot_measured_intrinsic']*1e12:+.4f}e-12"
+                ),
+            },
+            measurement_channel=dag_audit,
+            data_channel={
+                "method": "PSR B1913+16 38-yr Arecibo TEMPO timing (Weisberg & Huang ApJ 2016)",
+                **stat,
+                "galactic_shklovskii_applied": gal_corr,
+                "ratio_obs_over_gr": ht["ratio_obs_over_gr"],
+                "verdict_tag": vtag,
+                "summary": (
+                    f"obs={ht['pbdot_measured_intrinsic']*1e12:+.4f}±{ht['pbdot_total_err']*1e12:.4f}e-12 vs "
+                    f"pred={ht['pbdot_predicted']*1e12:+.4f}e-12 ({z:.2f}σ, gal_corr={gal_corr})"
+                ),
             },
         )
 

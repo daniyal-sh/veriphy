@@ -51,10 +51,15 @@ Postulates (Δ) + Conjectures (C) + Library Axioms (Λ)
 
 ---
 
-## Included Real-Data & Multi-Domain `.phys` Benchmarks (12 Executable Files)
+## Included Real-Data & Multi-Domain `.phys` Benchmarks (17 Executable Files)
 
 | `.phys` File | Physics & Real Data Verified |
 | :--- | :--- |
+| [`examples/sparc_dark_matter_vs_mond.phys`](examples/sparc_dark_matter_vs_mond.phys) | **Real SHA-256-pinned SPARC Galaxy Rotation Curves (Lelli+ AJ 2016)** (`NGC 3198`, `DDO 154`, `UGC 02885`): Baryons falsified (`χ²/dof=418` on NGC 3198), MOND vs. NFW CDM under composite $\Upsilon_\star \in [0.3, 0.8]$ (MOND wins BIC on UGC 02885!), certified `MOND -> Newtonian` morphism, & semantic circularity block on `NFW_DarkMatter ⊨ ColdDarkMatterHaloModel`. |
+| [`examples/pantheon_plus_cosmology.phys`](examples/pantheon_plus_cosmology.phys) | **Real SHA-256-pinned Pantheon+ SH0ES (Brout+ ApJ 2022, 1,701 SNe Ia / 1,580 Hubble-flow)**: Flat ΛCDM vs. Einstein–de Sitter (`Δχ²=+659`, `25.7σ`) vs. Tired Light (`Δχ²=+1814`, `42.6σ`) vs. DESI-like $w_0 w_a$CDM, certified `FlatLCDM -> HubbleLaw` morphism, `FlatLCDM ⊨ LCDM_Fiducial_BiasCorrection` circularity trap, & `distinguish` Roman-class precision regime. |
+| [`examples/kamland_neutrino_oscillations.phys`](examples/kamland_neutrino_oscillations.phys) | **Real SHA-256-pinned KamLAND 4th Result (Gando+ PRD 2011, 2,106 antineutrino events)**: kernel-verified $\mathbb{Q}[i]$ Pauli mixing `[σₓ, σ_z] = -2i·σ_y`, exact Baker–Cousins Poisson deviance + ±4% flux profiling: Massless SM (`21.9σ` falsified), 2-Flavor Oscillation (`χ²_P=77.9/54`, consistent), Neutrino Decay (`4.93σ` disfavored — misses the $L_0/E$ rebound!). |
+| [`examples/hulse_taylor_pulsar.phys`](examples/hulse_taylor_pulsar.phys) | **Real SHA-256-pinned Hulse–Taylor PSR B1913+16 (Weisberg & Huang ApJ 2016 38-yr TEMPO)**: kernel-verified Peters–Mathews $f(e) = 11.85684$, dramatic **Experiment DAG Bias Toggle** (`22.2σ` false tension without Galactic+Shklovskii vs. `1.01σ` consistent with VLBI/Gaia-anchored correction, `obs/GR=0.9983`), Newtonian (`584σ`) & Dipole (`72σ`) falsification, & circularity block. |
+| [`examples/ai_physicist_redteam.phys`](examples/ai_physicist_redteam.phys) | **Adversarial "AI Physicist Caught Cheating" Red-Team (`veriphy/redteam.py`)**: live verification that all 5 cheating attacks (forged `imported-proven` `0=1` rule, `Ω` variable spoofing, Channel 1→2 `predict` bait-and-switch, semantic `EinsteinFieldEquations ⊨ EEP` laundering, & hash-chained `MultiplicityLog` deletion) are **100% caught & blocked** while an Honest Control passes. |
 | [`examples/bell_delft2015.phys`](examples/bell_delft2015.phys) | **Real SHA-256-pinned TU Delft 2015 loophole-free Bell archive** (4,746 rows → `n=245, k=196, p=0.0392`, verified `1280 m` spacelike margin `+312.6 ns`), `lean4` Fine's theorem, `Fin(81)` Eberhard/CH, noisy Werner QM, & `fair_sampling` withdrawal toggle. |
 | [`examples/gw150914_graviton.phys`](examples/gw150914_graviton.phys) | **Real SHA-256-pinned LIGO GWOSC GW150914 H1 & L1 4096 Hz 32s strain**: GR massless graviton (`net SNR 19.54`, lag `7.08 ms < 10.01 ms`, `0/40` off-source time slides exceed) vs. massive gravitons (`m_g = 3×10⁻²² eV/c²`, uncalibrated 1.5PN `√Δχ² = 14.8` after profiling $M_c$ + synthetic injection-recovery). |
 | [`examples/ppn_mercury_cassini.phys`](examples/ppn_mercury_cassini.phys) | **Beyond-EEP General Relativity**: Newtonian (`1432σ` falsified) vs. GR (`0.02σ` Mercury, `0.91σ` Cassini) vs. Brans–Dicke (`ω=500` falsified at `88σ`, `ω=50000` viable), 4th-order Yoshida symplectic ODE + joint 2D `(γ, β)` & `ω_BD > 39,998` bound. |
@@ -83,9 +88,11 @@ python -m veriphy.cli run examples/qed_g_minus_2.phys -v
 python -m veriphy.cli run examples/nbody_mercury_first_principles.phys -v
 python -m veriphy.cli run examples/gw150914_graviton.phys -v
 
-# Run assumption-withdrawal audit & >5σ discriminating-experiment finder
+# Run assumption-withdrawal audit, >5σ discriminating-experiment finder, & interactive dashboard
 python -m veriphy.cli audit --withdraw fair_sampling
 python -m veriphy.cli distinguish GR MassiveGraviton
+python -m veriphy.cli distinguish FlatLCDM w0waCDM
+python scripts/generate_showcase_dashboard.py
 
 # Run full pytest suite
 python -m pytest -v

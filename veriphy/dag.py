@@ -126,6 +126,17 @@ def build_default_physics_entailment_graph() -> TheoryEntailmentGraph:
         ("QuantumMechanics", "BornRule"),
         ("Newtonian_gravity", "Newtonian_J2_gravity_potential"),
         ("Newtonian_gravity", "Newtonian_outer_planet_ephemeris"),
+        # Cosmology, Galactic Dynamics, Neutrino Mixing, & Binary Pulsar hierarchies
+        ("FlatLCDM", "LCDM_Fiducial_BiasCorrection"),
+        ("FlatLCDM", "DarkEnergyLambda"),
+        ("FlatLCDM", "FLRW_ExpandingMetric"),
+        ("EvolvingDarkEnergy_w0wa", "FLRW_ExpandingMetric"),
+        ("NFW_DarkMatter", "ColdDarkMatterHaloModel"),
+        ("NFW_DarkMatter", "CollisionlessDarkHalo"),
+        ("MOND_Gravity", "MilgromianDynamics"),
+        ("GeneralRelativity", "GR_QuadrupoleRadiation"),
+        ("GeneralRelativity", "GR_PostKeplerianMasses"),
+        ("NeutrinoOscillation_2Flavor", "QuantumFlavorMixing"),
     ]
     for a, b in edges:
         g.add_entailment(a, b)
@@ -148,6 +159,21 @@ def build_default_physics_entailment_graph() -> TheoryEntailmentGraph:
         ],
         "Newtonian_outer_planet_ephemeris": [
             "Outer-planet radar & Cassini/Juno ranging",
+        ],
+        "Galactic_Shklovskii_Kinematics": [
+            "VLBI pulsar parallax & proper motion",
+            "Gaia/Reid Galactic rotation curve",
+        ],
+        "GR_PostKeplerianMasses": [
+            "Overdetermined PK (omega_dot, gamma) 2-parameter mass solution (Weisberg & Huang 2016)",
+        ],
+        "IRAC_3_6um_Photometry_BaryonDecomposition": [
+            "Spitzer IRAC 3.6um surface photometry",
+            "HI 21cm radio interferometry",
+        ],
+        "InverseBetaDecay_Kinematics": [
+            "Reines-Cowan (1956) reactor antineutrino detection",
+            "Neutron-proton mass difference metrology",
         ],
     }
     for k, refs in anchors.items():

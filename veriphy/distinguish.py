@@ -216,11 +216,105 @@ def distinguish_gr_vs_massive_graviton(
     )
 
 
+def distinguish_lcdm_vs_w0wacdm(
+    w0: float = -0.82,
+    wa: float = -0.75,
+    omega_m_box: tuple[float, float] = (0.310, 0.320),
+    z_probe: float = 0.50,
+    z_anchor: float = 0.05,
+    target_sigma: float = 5.0,
+) -> DistinguishResult:
+    """Find required differential SNe Ia distance-modulus precision sigma_mu (mag) at z=0.50
+    (anchored at z=0.05 to eliminate H0/M_B) separating Flat LCDM from DESI-like evolving dark energy
+    w0waCDM at >=5sigma while profiling minimax over Omega_m in [0.310, 0.320]."""
+    from veriphy.showcases import _luminosity_distance_mpc
+
+    zs = np.array([z_anchor, z_probe], dtype=np.float64)
+
+    def _diff_mu(model: str, om: float) -> float:
+        dl = _luminosity_distance_mpc(zs, model=model, omega_m=om, w0=w0, wa=wa, n_quad=64)
+        mu = 5.0 * np.log10(dl) + 25.0
+        return float(mu[1] - mu[0])
+
+    lcdm_vals = [_diff_mu("flat_lcdm", om) for om in np.linspace(omega_m_box[0], omega_m_box[1], 7)]
+    w0wa_vals = [_diff_mu("w0wa_cdm", om) for om in np.linspace(omega_m_box[0], omega_m_box[1], 7)]
+    box_a = (min(lcdm_vals), max(lcdm_vals))
+    box_b = (min(w0wa_vals), max(w0wa_vals))
+
+    # Scan binned distance-modulus precision sigma_mu from 0.020 mag (current) down to 0.001 mag (Roman/LSST)
+    grid = [
+        {
+            "sigma_mu_mag": round(float(s), 5),
+            "z_probe": z_probe,
+            "survey_class": (
+                "Pantheon+-bin" if s >= 0.010 else ("Rubin-LSST-class" if s >= 0.005 else "Roman-Space-Telescope-class")
+            ),
+        }
+        for s in np.linspace(0.020, 0.001, 120)
+    ]
+    return find_discriminating_regime(
+        theory_a="FlatLCDM (w=-1)",
+        theory_b=f"EvolvingDarkEnergy_w0wa (w0={w0}, wa={wa})",
+        observable=f"DifferentialDistanceModulus_mu({z_probe})-mu({z_anchor})_mag",
+        control_variable="binned_distance_modulus_precision_mag",
+        grid=grid,
+        pred_box_a=lambda _x: box_a,
+        pred_box_b=lambda _x: box_b,
+        apparatus_sigma=lambda x: x["sigma_mu_mag"],
+        nuisance_treatment=f"Anchor-subtracted (eliminates M_B/H0) + minimax over Omega_m in {list(omega_m_box)}.",
+        target_sigma=target_sigma,
+    )
+
+
+def distinguish_neutrino_oscillation_vs_decay(
+    dm2_ev2: float = 7.50e-5,
+    sin2_2theta: float = 0.857,
+    decay_alpha: float = 0.0121,
+    flux_nuisance_frac: float = 0.04,
+    stat_sigma_p: float = 0.035,
+    target_sigma: float = 5.0,
+) -> DistinguishResult:
+    """Find the L/E baseline-over-energy window (km/MeV) separating Quantum Neutrino Oscillations
+    from Exponential Neutrino Decay at >=5sigma while marginalizing over +/-4% reactor flux uncertainty!
+    Targets the iconic oscillation rebound peak where P_osc rebounds upward while P_decay drops monotonically."""
+    # Scan L/E across the physical KamLAND reactor antineutrino window (E_nu in [2.0, 7.5] MeV -> L/E in [24, 90] km/MeV)
+    grid = [
+        {"L_over_E_km_per_MeV": round(float(le), 2), "E_nu_at_180km_MeV": round(180.0 / float(le), 2)}
+        for le in np.linspace(24.0, 90.0, 265)
+    ]
+
+    def _box_osc(x: dict[str, Any]) -> tuple[float, float]:
+        le = x["L_over_E_km_per_MeV"]
+        phase = 1.26693 * dm2_ev2 * (le * 1000.0)
+        p = 1.0 - sin2_2theta * (math.sin(phase) ** 2)
+        return (p * (1.0 - flux_nuisance_frac), min(1.0, p * (1.0 + flux_nuisance_frac)))
+
+    def _box_dec(x: dict[str, Any]) -> tuple[float, float]:
+        le = x["L_over_E_km_per_MeV"]
+        p = math.exp(-decay_alpha * le)
+        return (p * (1.0 - flux_nuisance_frac), min(1.0, p * (1.0 + flux_nuisance_frac)))
+
+    return find_discriminating_regime(
+        theory_a="NeutrinoOscillation_2Flavor",
+        theory_b="NeutrinoDecay (exponential)",
+        observable="ReactorAntineutrinoSurvivalProbability_P_ee",
+        control_variable="baseline_over_energy_L_over_E",
+        grid=grid,
+        pred_box_a=_box_osc,
+        pred_box_b=_box_dec,
+        apparatus_sigma=lambda _x: stat_sigma_p,
+        nuisance_treatment=f"Minimax over +/-{flux_nuisance_frac*100:.0f}% reactor flux normalization nuisance at sigma_P={stat_sigma_p}.",
+        target_sigma=target_sigma,
+    )
+
+
 DISTINGUISH_REGISTRY = {
     ("GR", "BransDicke"): distinguish_gr_vs_brans_dicke,
     ("SR", "Galilean"): distinguish_sr_vs_galilean,
     ("Dirac", "QED"): distinguish_dirac_vs_qed,
     ("GR", "MassiveGraviton"): distinguish_gr_vs_massive_graviton,
+    ("FlatLCDM", "w0waCDM"): distinguish_lcdm_vs_w0wacdm,
+    ("NeutrinoOscillation", "NeutrinoDecay"): distinguish_neutrino_oscillation_vs_decay,
 }
 
 

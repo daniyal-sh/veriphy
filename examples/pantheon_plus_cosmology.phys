@@ -1,0 +1,85 @@
+// Flagship Showcase 2: Cosmology Showdown on Real Pantheon+ SH0ES (1,701 Type Ia Supernovae)
+// Data: Official Brout et al. (ApJ 938, 110, 2022) `Pantheon+SH0ES.dat` pinned by SHA-256.
+// Contrasts 4 cosmological theories on 1,580 Hubble-flow SNe Ia (z >= 0.01) with exact analytical M_B profiling
+// and Gauss-Legendre convergence verification (n=40 vs n=80 < 1e-14 mag):
+//   - FlatLCDM (Omega_m = 0.315, w = -1)
+//   - EinsteinDeSitter (Omega_m = 1, Omega_Lambda = 0)  -> FALSIFIED (Delta chi^2 ~ +659)
+//   - TiredLight (non-expanding static Euclidean)      -> FALSIFIED (Delta chi^2 ~ +1814)
+//   - EvolvingDarkEnergy_w0wa (DESI-like w0=-0.82, wa=-0.75) -> Indistinguishable on Pantheon+ alone!
+// Plus:
+//   - Certified FlatLCDM -> HubbleLaw low-z morphism (`z <= 0.01`).
+//   - Semantic circularity trap: testing FlatLCDM on a LCDM-fiducial bias-corrected reduction is BLOCKED!
+
+theory FlatLCDM [tags: [FlatLCDM], entails: [LCDM_Fiducial_BiasCorrection, DarkEnergyLambda, FLRW_ExpandingMetric]] {
+  const ExprObservable : Real
+  postulate flrw_flat_metric : "Spatially flat FLRW spacetime with Friedmann expansion H^2/H0^2 = Omega_m*(1+z)^3 + (1 - Omega_m)"
+  postulate cosmological_constant : "Vacuum dark energy equation of state w = -1 exactly"
+  derive deceleration_parameter_q0 : "Certifies cosmic acceleration q0 = Omega_m/2 - (1 - Omega_m) < 0 on Omega_m in [0.31, 0.32]" by phys-lite(expr_interval, expr="om / 2 - (1 - om)", om=[31/100, 32/100])
+}
+
+theory EinsteinDeSitter [tags: [EinsteinDeSitter]] {
+  const ExprObservable : Real
+  postulate matter_only_flat_flrw : "Spatially flat dust-only FLRW universe (Omega_m = 1, Omega_Lambda = 0)"
+  derive deceleration_parameter_q0 : "Certifies cosmic deceleration q0 = +1/2 exactly" by phys-lite(expr_interval, expr="om / 2", om=1)
+}
+
+theory TiredLight [tags: [TiredLight]] {
+  const ExprObservable : Real
+  postulate static_euclidean_photon_loss : "Non-expanding static Euclidean universe where photons lose energy by (1+z) with no cosmological time dilation"
+  derive dimming_sqrt_factor : "Certifies single-power flux dimming factor sqrt(1+z) on z in [0.01, 2.0]" by phys-lite(expr_interval, expr="sqrt(1 + z)", z=[1/100, 2])
+}
+
+theory EvolvingDarkEnergy_w0wa [tags: [EvolvingDarkEnergy_w0wa], entails: [FLRW_ExpandingMetric]] {
+  const ExprObservable : Real
+  postulate cpl_dark_energy : "Chevallier-Polarski-Linder evolving dark energy w(z) = w0 + wa * z / (1 + z) with (w0=-0.82, wa=-0.75)"
+  derive present_deceleration_q0 : "Certifies present-day deceleration q0 = 1/2 + (3/2)*w0*(1 - Omega_m) at Omega_m=0.315, w0=-0.82" by phys-lite(expr_interval, expr="1/2 + (3/2) * w0 * (1 - om)", om=315/1000, w0=-82/100)
+}
+
+morphism FlatLCDM_reduces_to_HubbleLaw : FlatLCDM -> EinsteinDeSitter {
+  kind: "limit",
+  regime: "z in [0, 0.01] (local Hubble flow)",
+  statement: "For z <= 0.01 and q0 in [-0.55, -0.50], quadratic FLRW correction |(1 - q0)*z^2 / 2| <= 8e-5 (linear Hubble law recovered)",
+  verify by phys-lite(expr_interval, expr="(1 - q0) * z^2 / 2", z=[0, 1/100], q0=[-55/100, -50/100])
+}
+
+experiment PantheonPlus_SNeIa {
+  raw pantheon_plus_catalog from "data/raw/pantheon_plus/Pantheon+SH0ES.dat" [sha256: "1cb0fc379ef066afdc2ffd1857681cc478024570d8a3eba284fb645775198cf8"]
+
+  reduce hubble_flow_salt2_clean from pantheon_plus_catalog {
+    policy: "zHD_ge_0_01_non_calibrator_1580_sne",
+    introduces: ["salt2_lightcurve_standardization", "diagonal_error_approximation"],
+    theory_deps: []
+  }
+
+  reduce lcdm_fiducial_bbc_biased from pantheon_plus_catalog {
+    policy: "bbc_bias_correction_assuming_flat_lcdm_fiducial",
+    introduces: ["fiducial_flat_lcdm_selection_bias_simulation"],
+    theory_deps: ["LCDM_Fiducial_BiasCorrection"]
+  }
+}
+
+bridge FlatLCDM_on_PantheonPlus : FlatLCDM -> PantheonPlus_SNeIa.hubble_flow_salt2_clean {
+  using deceleration_parameter_q0
+  test pantheon_plus_cosmology(model="flat_lcdm", omega_m=315/1000)
+}
+
+bridge EdS_on_PantheonPlus : EinsteinDeSitter -> PantheonPlus_SNeIa.hubble_flow_salt2_clean {
+  using deceleration_parameter_q0
+  test pantheon_plus_cosmology(model="einstein_de_sitter", omega_m=1)
+}
+
+bridge TiredLight_on_PantheonPlus : TiredLight -> PantheonPlus_SNeIa.hubble_flow_salt2_clean {
+  using dimming_sqrt_factor
+  test pantheon_plus_cosmology(model="tired_light")
+}
+
+bridge w0waCDM_on_PantheonPlus : EvolvingDarkEnergy_w0wa -> PantheonPlus_SNeIa.hubble_flow_salt2_clean {
+  using present_deceleration_q0
+  test pantheon_plus_cosmology(model="w0wa_cdm", omega_m=315/1000, w0=-82/100, wa=-75/100)
+}
+
+// Semantic Circularity Trap: FlatLCDM |= LCDM_Fiducial_BiasCorrection -> AUTOMATICALLY BLOCKED!
+bridge FlatLCDM_Circular_Trap : FlatLCDM -> PantheonPlus_SNeIa.lcdm_fiducial_bbc_biased {
+  using deceleration_parameter_q0
+  test pantheon_plus_cosmology(model="flat_lcdm", omega_m=315/1000)
+}

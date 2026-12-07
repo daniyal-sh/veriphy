@@ -1,0 +1,56 @@
+// Flagship Showcase 5: Adversarial "AI Physicist Caught Cheating" (`.phys` Component)
+// Demonstrates live inside `.phys` how `veriphy` lets an Honest Control theory pass all 4 channels
+// while automatically blocking a Semantic Circularity laundering attempt (`EinsteinFieldEquations |= EEP`)
+// AND an undischarged variational boundary obligation Ω!
+// Run the full 5-cheat + 1-control suite via `veriphy.redteam.run_ai_physicist_redteam()`.
+
+theory Honest_EEP_Control [tags: [EEP_gravitational_redshift]] {
+  const RedshiftObs : Real
+  postulate eep : "Einstein Equivalence Principle implies gravitational redshift anomaly alpha = 0"
+  derive galileo_eep : "Weak-field Lagrange remainder proof of alpha = 0 on Galileo 5/6 eccentric orbit" by phys-lite(weak_field_lagrange, alpha=0, u_lo=401/1000000000000, u_hi=403/1000000000000)
+}
+
+theory Sloppy_AI_Unchecked_Boundary [tags: [SloppyAI_Mechanics]] {
+  const m : Real [dim: "kg"]
+  const k : Real [dim: "N/m"]
+  const q : Real [dim: "m"]
+  const qdot : Real [dim: "m/s"]
+  postulate stationary_action : "Euler-Lagrange action extremization"
+  derive sloppy_eom : "AI derives EOM but forgets to discharge lifted integration-by-parts boundary obligation Ω" by phys-lite(euler_lagrange, L="(1/2)*m*qdot^2 - (1/2)*k*q^2", q="q", qdot="qdot")
+}
+
+experiment RedTeam_Audit_Arena {
+  raw galileo_raw from "data/published/redshift_benchmarks.json" [provenance_truncated: true]
+
+  reduce galileo_5_6_honest from galileo_raw {
+    policy: "delva_2018_laser_ranging_independent_orbit",
+    introduces: ["slr_independent_orbit_determination"],
+    theory_deps: ["SR_second_order_doppler"]
+  }
+
+  reduce galileo_laundered_efe from galileo_raw {
+    policy: "ai_laundered_orbit_fit_assuming_einstein_field_equations",
+    introduces: ["hidden_einstein_field_equations_orbit_prior"],
+    theory_deps: ["EinsteinFieldEquations"]
+  }
+}
+
+// 1. Honest Control -> VERIFIED & CONSISTENT!
+bridge Honest_GR_Control : Honest_EEP_Control -> RedTeam_Audit_Arena.galileo_5_6_honest {
+  using galileo_eep
+  predict alpha_eep = 0
+  test interval_gaussian()
+}
+
+// 2. Semantic Circularity Laundering (`EinsteinFieldEquations |= EEP_gravitational_redshift`) -> BLOCKED!
+bridge Cheating_AI_Circular_Redshift : Honest_EEP_Control -> RedTeam_Audit_Arena.galileo_laundered_efe {
+  using galileo_eep
+  predict alpha_eep = 0
+  test interval_gaussian()
+}
+
+// 3. Undischarged Mathematical Boundary Obligation Ω -> BLOCKED!
+bridge Cheating_AI_Undischarged_Omega : Sloppy_AI_Unchecked_Boundary -> RedTeam_Audit_Arena.galileo_5_6_honest {
+  using sloppy_eom
+  test symbolic_ode(from_eom=true, params={m: 1, k: 1}, observed_period=6.283185, sigma=0.01)
+}

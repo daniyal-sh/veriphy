@@ -1,0 +1,81 @@
+// Flagship Showcase 4: Hulse-Taylor Binary Pulsar PSR B1913+16 (38-Year Arecibo TEMPO Timing)
+// Data: Official Weisberg & Huang (ApJ 829:55, 2016) `1913.WeisbergHuang.in` pinned by SHA-256.
+// Demonstrates:
+//   1. Kernel-certified Peters-Mathews eccentricity enhancement factor f(e) = 11.85684 at exact e = 0.6171340319!
+//   2. THE EXPERIMENT DAG BIAS TOGGLE:
+//      - Running GR on `raw_pbdot_uncorrected` (omitting Galactic + Shklovskii kinematic acceleration) yields
+//        a dramatic FALSE 22.2 sigma TENSION!
+//      - Running GR on `galactic_shklovskii_corrected` (adding independently VLBI/Gaia-anchored Galactic+Shklovskii
+//        bias -0.025 +- 0.004 x 10^-12) restores 1.01 sigma AGREEMENT (obs/GR = 0.9983 +- 0.0016)!
+//   3. Falsification of Newtonian gravity (pbdot = 0, ~584 sigma) and Scalar-Tensor dipole radiation (~72 sigma).
+//   4. Semantic circularity blocking when GR is tested on a reduction assuming `GR_QuadrupoleRadiation`!
+
+theory NewtonianBinary [tags: [Newtonian_gravity]] {
+  const ExprObservable : Real
+  postulate instantaneous_newtonian_gravity : "Newtonian inverse-square gravity propagates instantaneously with zero gravitational radiation (Pb_dot = 0)"
+  derive zero_orbital_decay : "Certifies identically zero orbital period decay rate" by phys-lite(expr_interval, expr="0 * e", e=6171340319/10000000000)
+}
+
+theory GeneralRelativity_Quadrupole [tags: [GeneralRelativity], entails: [GR_QuadrupoleRadiation, GR_PostKeplerianMasses]] {
+  const ExprObservable : Real
+  postulate gr_quadrupole_formula : "Peters-Mathews (1963) GR quadrupole radiation drives orbital period decay Pb_dot = -(192*pi/5)*(2*pi*T_sun/Pb)^(5/3)*(m_p*m_c/(m_p+m_c)^(1/3))*f(e)"
+  derive peters_mathews_f_e : "Kernel-certified Peters-Mathews eccentricity enhancement f(e) at PSR B1913+16 e = 0.6171340319 (f(e) ~ 11.85684)" by phys-lite(expr_interval, expr="(1 + (73/24)*e^2 + (37/96)*e^4) / ((1 - e^2)^3 * sqrt(1 - e^2))", e=6171340319/10000000000)
+}
+
+theory ScalarTensorDipole [tags: [ScalarTensorGravity]] {
+  const ExprObservable : Real
+  postulate brans_dicke_dipole_radiation : "Scalar-tensor gravity (omega_BD = 50) adds dipolar gravitational radiation proportional to 2/(2 + omega_BD) * (s_p - s_c)^2"
+  derive dipole_coupling_factor : "Certifies scalar dipole coupling 2 / (2 + omega_BD) = 1/26 at omega_BD = 50" by phys-lite(expr_interval, expr="2 / (2 + w)", w=50)
+}
+
+experiment Arecibo_PSR_B1913_16 {
+  raw weisberg_huang_2016_tempo from "data/raw/pulsar_b1913/1913.WeisbergHuang.in" [sha256: "12f647a58bbaf45832392d5536bee4b6e5b3f054df9fc76baf23f310165b7d76"]
+
+  reduce raw_pbdot_uncorrected from weisberg_huang_2016_tempo {
+    policy: "tempo_9257_toas_38yr_uncorrected_for_galactic_kinematics",
+    introduces: ["omits_galactic_differential_acceleration_and_shklovskii_effect"],
+    theory_deps: ["GR_PostKeplerianMasses"]
+  }
+
+  reduce galactic_shklovskii_corrected from weisberg_huang_2016_tempo {
+    policy: "tempo_9257_toas_38yr_weisberg_huang_2016_intrinsic_pbdot",
+    introduces: ["galactic_shklovskii_bias_minus_0_025_pm_0_004_e12"],
+    theory_deps: ["GR_PostKeplerianMasses", "Galactic_Shklovskii_Kinematics"]
+  }
+
+  reduce circular_gr_quadrupole_assumed from weisberg_huang_2016_tempo {
+    policy: "timing_solution_fixing_pbdot_to_gr_quadrupole",
+    introduces: ["assumes_gr_quadrupole_energy_loss"],
+    theory_deps: ["GR_QuadrupoleRadiation"]
+  }
+}
+
+// 1. Newtonian zero decay -> FALSIFIED at ~584 sigma!
+bridge Newton_on_B1913 : NewtonianBinary -> Arecibo_PSR_B1913_16.galactic_shklovskii_corrected {
+  using zero_orbital_decay
+  test hulse_taylor_pulsar(model="newtonian_zero", galactic_shklovskii=true)
+}
+
+// 2. GR WITHOUT Galactic+Shklovskii correction -> FALSE 22.2 sigma TENSION!
+bridge GR_Uncorrected_BiasTrap : GeneralRelativity_Quadrupole -> Arecibo_PSR_B1913_16.raw_pbdot_uncorrected {
+  using peters_mathews_f_e
+  test hulse_taylor_pulsar(model="gr_quadrupole", galactic_shklovskii=false)
+}
+
+// 3. GR WITH VLBI/Gaia-anchored Galactic+Shklovskii correction -> 1.01 sigma AGREEMENT (ratio = 0.9983)!
+bridge GR_Corrected_Intrinsic : GeneralRelativity_Quadrupole -> Arecibo_PSR_B1913_16.galactic_shklovskii_corrected {
+  using peters_mathews_f_e
+  test hulse_taylor_pulsar(model="gr_quadrupole", galactic_shklovskii=true)
+}
+
+// 4. Scalar-Tensor Dipole (omega_BD = 50) -> FALSIFIED (~72 sigma)!
+bridge Dipole_on_B1913 : ScalarTensorDipole -> Arecibo_PSR_B1913_16.galactic_shklovskii_corrected {
+  using dipole_coupling_factor
+  test hulse_taylor_pulsar(model="scalar_tensor_dipole", galactic_shklovskii=true, brans_dicke_omega=50)
+}
+
+// 5. Semantic Circularity Trap -> BLOCKED!
+bridge GR_Circular_Trap : GeneralRelativity_Quadrupole -> Arecibo_PSR_B1913_16.circular_gr_quadrupole_assumed {
+  using peters_mathews_f_e
+  test hulse_taylor_pulsar(model="gr_quadrupole", galactic_shklovskii=true)
+}
