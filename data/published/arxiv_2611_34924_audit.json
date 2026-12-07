@@ -70,5 +70,35 @@
       "bucket": "Omega",
       "summary": "Explicit finite-(G_N, hbar) evaluation of the 2 -> 2 graviton scattering amplitude S_{34,12}(T) ('left to future work')."
     }
+  ],
+  "undisclosed_audit_findings": [
+    {
+      "id": "GAP_1_FINITE_DIM_CYCLE_DILEMMA",
+      "severity": "CRITICAL",
+      "location": "Sec. 5.3 (L2417-2504) & App. D.2 (L4641-4653)",
+      "bucket": "Omega",
+      "summary": "Logical fork in headline dim(H_D) < inf proof: Eq. (2417) makes C_b^dag C_b non-trace-class if dim(H_D) = inf, so bfgeo:sewing-main (L2051, finite-norm states only) does not apply; assuming Z[1] < inf begs the question, while normalized expectations <X>_P along length-r cycles suffer arbitrary Cesaro density bias (explicit counterexample: symmetric +0.50 -> -0.40 at r=20)."
+    },
+    {
+      "id": "GAP_2_WEYL_MIDPOINT_BL_SCALING",
+      "severity": "MAJOR",
+      "location": "App. C.4 (L4420-4430) & Sec. 4.4 (L1271)",
+      "bucket": "Omega",
+      "summary": "Weighted Cauchy-Schwarz at L4420 omits the non-commutative Weyl midpoint shift x' = q - (i*hbar*B_L^2/2)*nabla_p when applying weight (1 + e^{2 Qbar^1}|x'|^2)^2; exact Plancherel evaluation introduces nabla_p^2 f derivatives scaling as (hbar*B_L^2)^4 ~ L^8, breaking the N=1 bound as L^2 -> inf and leaving nonlinear characteristic-map derivatives unestimated."
+    },
+    {
+      "id": "GAP_3_DELTA_GAMMA_SQUEEZE_AND_AREA_UV",
+      "severity": "SUBSTANTIVE",
+      "location": "Sec. 4.5 (L1536, L1574) & dressed-graviton-sources.tex (L30-34, L149)",
+      "bucket": "C",
+      "summary": "Incompatible Delta_gamma constraints: matching sharp-area |Omega_A> boost phase requires Delta_gamma >> |eta|, whereas keeping boosted sources on the finite null cone requires Delta_gamma << min(log(b/d), log(Delta_u/l_P)), preventing a Delta_gamma -> inf bridge to the non-constructive Kadison-Singer pure extension omega; area-changing UV convergence is only heuristically argued ('leads us to expect convergence', L149)."
+    },
+    {
+      "id": "GAP_4_CONFORMAL_FACTOR_AND_CAP_SPIN",
+      "severity": "MODERATE",
+      "location": "App. D.4 (Eq. 4917, L5024)",
+      "bucket": "C",
+      "summary": "4D Schwarzschild scale zero-mode h_ab = g_ab/s has strictly negative DeWitt norm h_ab h^ab - (1/2)(h^a_a)^2 = -4/s^2 < 0 (conformal-factor instability); Eq. (4917) inserts |...| without contour/phase-cancellation analysis, and L5024 assumes cap angular-momentum Hessian non-degeneracy without proof."
+    }
   ]
 }

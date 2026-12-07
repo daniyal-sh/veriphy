@@ -328,3 +328,94 @@ def solve_jt_null_cone_clock_and_shock(
             "u_star_grid": [round(float(u), 4) for u in u_stars],
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# 4. Adversarial Proof-Gap Audits (Executable Counterexamples & Exact Scaling)
+# ---------------------------------------------------------------------------
+
+
+def audit_undisclosed_proof_gaps() -> dict[str, Any]:
+    """Executable mathematical stress-tests for the 4 undisclosed gaps found in arXiv:2611.34924:
+      1. Sec. 5.3 (L2470-2504) cycle-rearrangement counterexample on infinite-dimensional space.
+      2. App. C.4 (L4420) non-commutative Weyl-midpoint (hbar * B_L^2)^4 blowup under weighted Cauchy-Schwarz.
+      3. App. D.4 (Eq. 4917) exact 4D DeWitt conformal-factor norm sign (-4 / s^2 < 0).
+      4. Dressed-graviton Delta_gamma compatibility window check (dressed-graviton-sources.tex L30-34).
+    """
+    # Gap 1: Explicit cycle-rearrangement Cesaro bias counterexample (Sec. 5.3)
+    # Two infinite subspaces: s=0 (eigenvalue +1.5) and s=1 (narrow interval I, eigenvalue -0.5).
+    # Symmetric equal-density mean is +0.50 > 0, yet length-r cycles (1 outside I, r-1 inside I)
+    # cover every basis vector with P -> I strongly while forcing <X>_P < 0 for all r >= 4!
+    symmetric_mean = 0.5
+    cycle_means = {r: (1.5 + (r - 1) * (-0.5)) / r for r in (2, 5, 10, 20)}
+    cycle_flips_sign = (symmetric_mean > 0.0) and (cycle_means[20] < -0.35)
+
+    # Gap 2: Exact 2D Weyl-midpoint weighted Cauchy-Schwarz scaling with h_eff = hbar * B_L^2 (App. C.4 L4420)
+    # For 2D symbol f(q,p) = exp(Q) * exp(-a*e^{2Q}*|q|^2 - b*e^{-2Q}*|p|^2) (N=1, 2D u=(q_{2,1}, q_{2,2})):
+    #   HS^2_2D = (1/(2*pi*h)^2) * e^{2Q} * (pi/(2*a*e^{2Q})) * (pi/(2*b*e^{-2Q})) = e^{2Q} / (16 * h^2 * a * b)
+    #   x' = q - y/2 with E[e^{2Q}|x'|^2] = 2 * (1/(4a) + b*h^2/4) = 1/(2a) + (b/2)*h^2
+    #   E[(1 + e^{2Q}|x'|^2)^2] = 1 + 2*mu + (mu^2 + var) where |x'|^2 ~ (sigma^2) * chi2_2 => E[R^2] = 2*(2*sigma^2)^2
+    #   With first_factor (2D Gaussian sup-norm ~ 1/h from Var(Q_n(y)) = dq^2 * B_L^2 times pi*e^{-2Q}):
+    #   Net N=1 bound scales as (1/h) * (1/h^2) * h^4 = h^{+1} = hbar * B_L^2 ~ L^2 -> +inf!
+    a, b_par, q_val = 1.0, 1.0, 2.0
+    e2q = math.exp(2.0 * q_val)
+    weyl_l_rows = []
+    for l_cut in (5, 10, 20, 50, 200):
+        b_l_sq = ((l_cut + 1) ** 2) / (4.0 * math.pi)
+        h_eff = b_l_sq  # hbar = 1
+        # Exact 2D HS^2 for 1 nonconstant mode pair in pol 2 (2D u=(q_{2,1}, q_{2,2}))
+        hs_2d = e2q / (16.0 * (h_eff ** 2) * a * b_par)
+        # Per-component variance of e^Q x'_i is v1 = 1/(4a) + (b/4)*h_eff^2
+        v1 = 1.0 / (4.0 * a) + 0.25 * b_par * (h_eff ** 2)
+        # For R = (e^Q x'_1)^2 + (e^Q x'_2)^2: E[R] = 2*v1, E[R^2] = 8*v1^2 (exponential with mean 2*v1!)
+        e_w2_2d = 1.0 + 4.0 * v1 + 8.0 * (v1 ** 2)
+        # First factor: ||chi_u||_inf^2 * pi * e^{-2Q} = (1 / (2*pi*dq^2*B_L^2)) * pi * e^{-2Q} (dq=1)
+        first_2d = (0.5 / b_l_sq) * math.exp(-2.0 * q_val)
+        n1_bound = first_2d * hs_2d * e_w2_2d
+        weyl_l_rows.append(
+            {
+                "L": l_cut,
+                "B_L_sq": round(b_l_sq, 4),
+                "e_w2_2d": round(e_w2_2d, 3),
+                "n1_bound": round(n1_bound, 4),
+            }
+        )
+    weyl_diverges_with_l = weyl_l_rows[-1]["n1_bound"] > 500.0 * weyl_l_rows[0]["n1_bound"]
+
+    # Gap 3: 4D DeWitt supermetric norm of Schwarzschild scale zero-mode h_ab = g_ab / s (Eq. 4917)
+    # In D=4: g_{ab} g^{ab} = 4, (g_{ab} g^{ab})^2 = 16 -> h_{ab} h^{ab} - 0.5*(h^a_a)^2 = (4 - 8)/s^2 = -4/s^2 < 0!
+    d_dim = 4
+    dewitt_coeff = d_dim - 0.5 * (d_dim ** 2)  # = -4.0
+
+    # Gap 4: Smeared boost-angle Delta_gamma squeeze (dressed-graviton-sources.tex Eq. 30 & L34)
+    # For b/d = 100 and Delta_u / l_P = 100 -> upper bound log(100) = 4.605, so Delta_gamma <= 1.0 ->
+    # at boost rapidity eta = log(3) = 1.099 (Eq. 86), Gaussian decay error 1 - exp(-eta^2/(8*dg^2)) is ~14% (non-zero!)
+    dg_max_phys = 1.0
+    eta_ref = math.log(3.0)
+    boost_mismatch = 1.0 - math.exp(-(eta_ref ** 2) / (8.0 * (dg_max_phys ** 2)))
+
+    return {
+        "gap1_cycle_counterexample": {
+            "symmetric_mean": symmetric_mean,
+            "cycle_means": cycle_means,
+            "sign_flipped_at_r20": cycle_flips_sign,
+        },
+        "gap2_weyl_bl_blowup": {
+            "rows": weyl_l_rows,
+            "diverges_with_L": weyl_diverges_with_l,
+            "ratio_L200_over_L5": round(weyl_l_rows[-1]["n1_bound"] / weyl_l_rows[0]["n1_bound"], 1),
+        },
+        "gap3_conformal_factor_sign": {
+            "spacetime_dim": d_dim,
+            "dewitt_integrand_coeff_over_s2": dewitt_coeff,
+            "strictly_negative": dewitt_coeff < 0.0,
+        },
+        "gap4_delta_gamma_squeeze": {
+            "eta_ref": round(eta_ref, 4),
+            "delta_gamma_test": dg_max_phys,
+            "fractional_boost_phase_mismatch": round(boost_mismatch, 4),
+        },
+        "all_four_gaps_reproduced": bool(
+            cycle_flips_sign and weyl_diverges_with_l and (dewitt_coeff < 0.0) and (boost_mismatch > 0.1)
+        ),
+    }

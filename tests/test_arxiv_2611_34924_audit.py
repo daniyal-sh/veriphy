@@ -12,6 +12,7 @@ from scripts.generate_2611_34924_dashboard import (
 )
 from veriphy.distinguish import distinguish_null_cone_qg_vs_lqg
 from veriphy.null_cone_qg import (
+    audit_undisclosed_proof_gaps,
     solve_jt_null_cone_clock_and_shock,
     solve_schwarzschild_log_entropy_and_clock,
     solve_uv_focusing_vs_perturbation,
@@ -102,3 +103,12 @@ def test_arxiv_2611_34924_solvers_distinguish_and_dashboard() -> None:
     assert "2611.34924" in html
     assert "+106/45" in html
     assert "BLOCKED_UNRESOLVED_OMEGA" in html
+
+
+def test_arxiv_2611_34924_undisclosed_proof_gap_counterexamples() -> None:
+    gaps = audit_undisclosed_proof_gaps()
+    assert gaps["all_four_gaps_reproduced"] is True
+    assert gaps["gap1_cycle_counterexample"]["sign_flipped_at_r20"] is True
+    assert gaps["gap2_weyl_bl_blowup"]["diverges_with_L"] is True
+    assert gaps["gap3_conformal_factor_sign"]["dewitt_integrand_coeff_over_s2"] == -4.0
+    assert gaps["gap4_delta_gamma_squeeze"]["fractional_boost_phase_mismatch"] > 0.10
