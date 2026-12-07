@@ -308,6 +308,52 @@ def distinguish_neutrino_oscillation_vs_decay(
     )
 
 
+def distinguish_null_cone_qg_vs_lqg(
+    frac_entropy_precision: float = 0.02,
+    o1_constant_nuisance: float = 1.0,
+    target_sigma: float = 5.0,
+) -> DistinguishResult:
+    """Find the black-hole mass regime M / M_P where Chandrasekaran Null-Cone QG / Sen
+    (+106/45 log s) separates from Loop Quantum Gravity (-3/2 log s) at >= 5 sigma on
+    fractional entropy correction Delta S / S_BH, marginalizing minimax over O(1) subleading
+    constant ambiguity delta_S0 in [-o1_constant_nuisance, +o1_constant_nuisance]!
+
+    Quantifies honestly why astrophysical black holes (GW150914: M ~ 5.7e39 M_P -> gap ~ 1e-78)
+    are completely degenerate, while Planck-scale / primordial evaporation endpoints separate cleanly.
+    """
+    c_nc = 106.0 / 45.0
+    c_lqg = -1.5
+    # Scan M / M_P from 1e6 down to 2.0 (semi-classical breakdown threshold)
+    grid = [
+        {
+            "mass_M_over_M_planck": round(float(10.0 ** p), 3),
+            "s_M_area": round(float(4.0 * math.pi * (10.0 ** (2.0 * p))), 2),
+            "regime_label": ("Astrophysical" if p >= 30 else ("Primordial-Micro-BH" if p >= 2 else "Planck-Scale-Endpoint")),
+        }
+        for p in np.linspace(6.0, 0.30, 140)
+    ]
+
+    def _box(c_coeff: float, x: dict[str, Any]) -> tuple[float, float]:
+        s_m = x["s_M_area"]
+        ln_s = math.log(max(s_m, 1.01))
+        lo = (c_coeff * ln_s - o1_constant_nuisance) / s_m
+        hi = (c_coeff * ln_s + o1_constant_nuisance) / s_m
+        return (lo, hi)
+
+    return find_discriminating_regime(
+        theory_a="NullConeQG_2611_34924 / Sen (c=+106/45)",
+        theory_b="LoopQuantumGravity_IH (c=-3/2)",
+        observable="FractionalBlackHoleEntropyShift_DeltaS_over_S_BH",
+        control_variable="black_hole_mass_M_over_M_planck",
+        grid=grid,
+        pred_box_a=lambda x: _box(c_nc, x),
+        pred_box_b=lambda x: _box(c_lqg, x),
+        apparatus_sigma=lambda _x: frac_entropy_precision,
+        nuisance_treatment=f"Minimax over O(1) subleading constant uncertainty ±{o1_constant_nuisance} in S = s + c*log(s) + O(1).",
+        target_sigma=target_sigma,
+    )
+
+
 DISTINGUISH_REGISTRY = {
     ("GR", "BransDicke"): distinguish_gr_vs_brans_dicke,
     ("SR", "Galilean"): distinguish_sr_vs_galilean,
@@ -315,6 +361,7 @@ DISTINGUISH_REGISTRY = {
     ("GR", "MassiveGraviton"): distinguish_gr_vs_massive_graviton,
     ("FlatLCDM", "w0waCDM"): distinguish_lcdm_vs_w0wacdm,
     ("NeutrinoOscillation", "NeutrinoDecay"): distinguish_neutrino_oscillation_vs_decay,
+    ("NullConeQG", "LQG"): distinguish_null_cone_qg_vs_lqg,
 }
 
 

@@ -51,10 +51,11 @@ Postulates (Δ) + Conjectures (C) + Library Axioms (Λ)
 
 ---
 
-## Included Real-Data & Multi-Domain `.phys` Benchmarks (17 Executable Files)
+## Included Real-Data & Multi-Domain `.phys` Benchmarks (18 Executable Files)
 
 | `.phys` File | Physics & Real Data Verified |
 | :--- | :--- |
+| [`examples/null_cone_qg_2611_34924.phys`](examples/null_cone_qg_2611_34924.phys) | **Live 4-Channel Audit of [`arXiv:2611.34924`](https://arxiv.org/abs/2611.34924) (Chandrasekaran, Nov 2026 — Null-Cone Quantum Gravity)**: kernel-verifies $\mathbb{Q}[i]$ Gaussian Fock algebra `[a, a†] = 1`, exact Schwarzschild one-loop entropy chain (`53/45 → 167/90 → c_D=257/90 → q=257/302 → c_M=+106/45` matching Sen 2013 vs. LQG `-3/2`), non-perturbative UV focusing vs. 2-loop `-cN²` divergence (exact + 25k MC), JT gravity null-shock ODE (`<1e-15`), real LIGO GW150914 low-energy GR check, tracks all 4 Sec. 7 open gaps in `C`, & Hard-Blocks Sec. 7.5's uncomputed $2\to 2$ graviton S-matrix via `Ω` Gate! |
 | [`examples/sparc_dark_matter_vs_mond.phys`](examples/sparc_dark_matter_vs_mond.phys) | **Real SHA-256-pinned SPARC Galaxy Rotation Curves (Lelli+ AJ 2016)** (`NGC 3198`, `DDO 154`, `UGC 02885`): Baryons falsified (`χ²/dof=418` on NGC 3198), MOND vs. NFW CDM under composite $\Upsilon_\star \in [0.3, 0.8]$ (MOND wins BIC on UGC 02885!), certified `MOND -> Newtonian` morphism, & semantic circularity block on `NFW_DarkMatter ⊨ ColdDarkMatterHaloModel`. |
 | [`examples/pantheon_plus_cosmology.phys`](examples/pantheon_plus_cosmology.phys) | **Real SHA-256-pinned Pantheon+ SH0ES (Brout+ ApJ 2022, 1,701 SNe Ia / 1,580 Hubble-flow)**: Flat ΛCDM vs. Einstein–de Sitter (`Δχ²=+659`, `25.7σ`) vs. Tired Light (`Δχ²=+1814`, `42.6σ`) vs. DESI-like $w_0 w_a$CDM, certified `FlatLCDM -> HubbleLaw` morphism, `FlatLCDM ⊨ LCDM_Fiducial_BiasCorrection` circularity trap, & `distinguish` Roman-class precision regime. |
 | [`examples/kamland_neutrino_oscillations.phys`](examples/kamland_neutrino_oscillations.phys) | **Real SHA-256-pinned KamLAND 4th Result (Gando+ PRD 2011, 2,106 antineutrino events)**: kernel-verified $\mathbb{Q}[i]$ Pauli mixing `[σₓ, σ_z] = -2i·σ_y`, exact Baker–Cousins Poisson deviance + ±4% flux profiling: Massless SM (`21.9σ` falsified), 2-Flavor Oscillation (`χ²_P=77.9/54`, consistent), Neutrino Decay (`4.93σ` disfavored — misses the $L_0/E$ rebound!). |

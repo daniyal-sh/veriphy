@@ -1,0 +1,74 @@
+{
+  "paper": {
+    "arxiv_id": "2611.34924",
+    "title": "An algebraic quantization of gravity from the null cone",
+    "author": "Venkatesa Chandrasekaran",
+    "affiliation": "Stanford University / Leinweber Institute for Theoretical Physics",
+    "date": "2026-11",
+    "ai_collaboration_note": "Acknowledgements (main.tex L3497) disclose ~400M tokens of collaboration with GPT-6 Astra on calculations and proofs.",
+    "source_artifacts": {
+      "pdf_bytes": 2286192,
+      "pdf_sha256": "653b134dbe2207d98186a35152bac7cb935c419105a494d6e42f234817466371",
+      "main_tex_bytes": 502691,
+      "main_tex_lines": 5237,
+      "main_tex_sha256": "f0c2b6a9ac4d58f9376a85d22f570cdaa4f1939494ea34a5fbcde8263a5b43a1",
+      "dressed_graviton_sources_tex_sha256": "ddd45c6e409042d552e05b63ab6cf7859a94c379936db11d23115e494ac37f9b"
+    }
+  },
+  "literature_benchmarks": {
+    "sen_2013_schwarzschild_c_M": {
+      "exact_rational": "106/45",
+      "value": 2.3555555555555556,
+      "citation": "A. Sen, Logarithmic Corrections to Schwarzschild and Other Non-extremal Black Hole Entropy in Different Dimensions, JHEP 04 (2013) 156"
+    },
+    "lqg_kaul_majumdar_2000_c_area": {
+      "exact_rational": "-3/2",
+      "value": -1.5,
+      "citation": "R. K. Kaul & P. Majumdar, Logarithmic correction to the Bekenstein-Hawking entropy, PRL 84 (2000) 5255"
+    },
+    "gw150914_remnant_bh": {
+      "mass_msun": 62.0,
+      "mass_planck": 5.667e39,
+      "dimensionless_area_s_M": 4.035e80,
+      "citation": "Abbott et al., PRL 116, 061102 (2016)"
+    },
+    "eht_m87_star_bh": {
+      "mass_msun": 6.5e9,
+      "mass_planck": 5.941e47,
+      "dimensionless_area_s_M": 4.436e97,
+      "citation": "Event Horizon Telescope Collaboration, ApJL 875, L1 (2019)"
+    }
+  },
+  "section_7_open_gaps": [
+    {
+      "id": "C1_state_omega_uniqueness",
+      "section": "Sec. 7.1 (L3380-3394)",
+      "bucket": "C",
+      "summary": "Uniqueness of the pure state extension omega on the full observable algebra A from fixed-area |Omega_A> alone."
+    },
+    {
+      "id": "C2_clock_self_adjoint_full_fock",
+      "section": "Sec. 7.2 (L3396-3412)",
+      "bucket": "C",
+      "summary": "Full finite-(G_N, hbar) proof that gravitational clock domain M equals entire Fock space K_A ('which remains to be done')."
+    },
+    {
+      "id": "C3_ordering_diffeo_equivalence",
+      "section": "Sec. 7.3 (L3414-3427)",
+      "bucket": "C",
+      "summary": "Whether gluing and diffeomorphism invariance force unitary equivalence across nonlinear canonical transformations / operator orderings."
+    },
+    {
+      "id": "C4_raq_constraint_equivalence",
+      "section": "Sec. 7.4 (L3429-3445)",
+      "bucket": "C",
+      "summary": "Equivalence with Refined Algebraic Quantization ('quantize first, constrain later') given metric-dependent normal deformation brackets."
+    },
+    {
+      "id": "omega_2to2_graviton_smatrix",
+      "section": "Sec. 7.5 (L3447-3491)",
+      "bucket": "Omega",
+      "summary": "Explicit finite-(G_N, hbar) evaluation of the 2 -> 2 graviton scattering amplitude S_{34,12}(T) ('left to future work')."
+    }
+  ]
+}

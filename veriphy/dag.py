@@ -137,6 +137,8 @@ def build_default_physics_entailment_graph() -> TheoryEntailmentGraph:
         ("GeneralRelativity", "GR_QuadrupoleRadiation"),
         ("GeneralRelativity", "GR_PostKeplerianMasses"),
         ("NeutrinoOscillation_2Flavor", "QuantumFlavorMixing"),
+        ("NullConeQG_2611_34924", "SemiclassicalGR"),
+        ("NullConeQG_2611_34924", "GeneralRelativity"),
     ]
     for a, b in edges:
         g.add_entailment(a, b)
