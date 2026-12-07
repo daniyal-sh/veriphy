@@ -16,6 +16,7 @@ Enforces:
 
 from __future__ import annotations
 
+from collections import deque
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +29,134 @@ from veriphy_kernel.canonical import canonical_hash, file_sha256
 # Exact SHA-256 of official 4TU TU Delft 2015 bell_open_data.txt (DOI 10.4121/UUID:6E19E9B2-4A2D-40B5-8DD3-A660BF3C0A31)
 DELFT2015_ZIP_SHA256 = "c28eb0f075759aef620a0b2e00a70fd675ce712bc8214d11c103f5a3d29492c0"
 C_LIGHT_M_PER_NS = 0.299792458  # exact SI definition: 299,792,458 m/s = 0.299792458 m/ns
+
+
+# ---------------------------------------------------------------------------
+# Semantic Theory Entailment Graph & Independent Experimental Anchors
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class TheoryEntailmentGraph:
+    """Directed logical entailment ontology (A |= B) + independent experimental anchors.
+
+    Enables SEMANTIC circularity detection beyond exact string-tag matching:
+      1. HARD_CIRCULAR:
+           - Exact match (D in T), OR
+           - Reduction assumes a stronger theory/principle D that entails tested theory T (D |= T), e.g.,
+             reduction assumes `EinsteinFieldEquations` while testing `EEP_gravitational_redshift`, OR
+           - Tested theory T entails reduction dependency D (T |= D) AND D is NOT independently
+             anchored by an external experiment (e.g. testing `GeneralRelativity` on a reduction
+             assuming `EinsteinFieldEquations` or `GR_weak_field_orbit_ephemeris`).
+      2. ANCHORED_AUXILIARY:
+           - Auxiliary assumption D (including strictly weaker sub-theories) that has an
+             independent experimental anchor (e.g. `SR_second_order_doppler` anchored by
+             Ives-Stilwell & CERN Bailey 1977 muon ring).
+      3. UNANCHORED_AUXILIARY:
+           - Non-circular auxiliary assumption with no registered independent experimental anchor.
+    """
+
+    entails: dict[str, set[str]] = field(default_factory=dict)
+    independent_anchors: dict[str, list[str]] = field(default_factory=dict)
+
+    def add_entailment(self, stronger: str, weaker: str) -> None:
+        self.entails.setdefault(stronger, set()).add(weaker)
+
+    def add_anchor(self, concept: str, experiment_ref: str) -> None:
+        self.independent_anchors.setdefault(concept, [])
+        if experiment_ref not in self.independent_anchors[concept]:
+            self.independent_anchors[concept].append(experiment_ref)
+
+    def shortest_entailment_path(self, src: str, dst: str) -> list[str] | None:
+        """BFS shortest logical entailment chain `src |= ... |= dst` (None if unreachable)."""
+        if src == dst:
+            return [src]
+        q: deque[tuple[str, list[str]]] = deque([(src, [src])])
+        seen = {src}
+        while q:
+            cur, path = q.popleft()
+            for nxt in sorted(self.entails.get(cur, ())):
+                if nxt == dst:
+                    return path + [nxt]
+                if nxt not in seen:
+                    seen.add(nxt)
+                    q.append((nxt, path + [nxt]))
+        return None
+
+    def copy(self) -> TheoryEntailmentGraph:
+        return TheoryEntailmentGraph(
+            entails={k: set(v) for k, v in self.entails.items()},
+            independent_anchors={k: list(v) for k, v in self.independent_anchors.items()},
+        )
+
+
+def build_default_physics_entailment_graph() -> TheoryEntailmentGraph:
+    """Default logical entailment ontology & independent experimental anchors across physics domains."""
+    g = TheoryEntailmentGraph()
+    edges = [
+        # General Relativity & Equivalence Principle hierarchy
+        ("GeneralRelativity", "EinsteinFieldEquations"),
+        ("GeneralRelativity", "SchwarzschildMetric"),
+        ("GeneralRelativity", "GR_weak_field_orbit_ephemeris"),
+        ("GeneralRelativity", "PPN_gamma_eq_1"),
+        ("GeneralRelativity", "PPN_beta_eq_1"),
+        ("GeneralRelativity", "GR_MasslessGraviton"),
+        ("GeneralRelativity", "LocalLorentzInvariance"),
+        ("EinsteinFieldEquations", "SchwarzschildMetric"),
+        ("EinsteinFieldEquations", "GR_weak_field_orbit_ephemeris"),
+        ("EinsteinFieldEquations", "EEP_gravitational_redshift"),
+        ("EinsteinFieldEquations", "PPN_gamma_eq_1"),
+        ("SchwarzschildMetric", "EEP_gravitational_redshift"),
+        ("SchwarzschildMetric", "PPN_gamma_eq_1"),
+        ("GR_weak_field_orbit_ephemeris", "EEP_gravitational_redshift"),
+        ("LocalLorentzInvariance", "SR_second_order_doppler"),
+        ("LocalLorentzInvariance", "SR_finite_signal_speed_c"),
+        # Special Relativity hierarchy
+        ("SpecialRelativity", "LorentzInvariance"),
+        ("LorentzInvariance", "SR_finite_signal_speed_c"),
+        ("LorentzInvariance", "SR_second_order_doppler"),
+        ("LorentzInvariance", "SR_time_dilation"),
+        # Bell / Quantum / QED hierarchy
+        ("LocalHiddenVariables", "BellLocality"),
+        ("LocalHiddenVariables", "MeasurementIndependence"),
+        ("QED", "QuantumMechanics"),
+        ("QED", "DiracEquation"),
+        ("QED", "SpecialRelativity"),
+        ("DiracEquation", "SpecialRelativity"),
+        ("QuantumMechanics", "BornRule"),
+        ("Newtonian_gravity", "Newtonian_J2_gravity_potential"),
+        ("Newtonian_gravity", "Newtonian_outer_planet_ephemeris"),
+    ]
+    for a, b in edges:
+        g.add_entailment(a, b)
+
+    anchors = {
+        "SR_second_order_doppler": [
+            "Ives-Stilwell (1938) transverse Doppler",
+            "Bailey et al. (1977) CERN Muon Storage Ring",
+        ],
+        "SR_second_order_doppler_thermal_cancellation": [
+            "Ives-Stilwell (1938) transverse Doppler",
+            "Fe-57 Mossbauer thermal calibration",
+        ],
+        "SR_finite_signal_speed_c": [
+            "Michelson-Morley (1887) & SI c metrology",
+            "Time-of-flight laser ranging",
+        ],
+        "Newtonian_J2_gravity_potential": [
+            "GRACE/GOCE satellite gravimetry",
+        ],
+        "Newtonian_outer_planet_ephemeris": [
+            "Outer-planet radar & Cassini/Juno ranging",
+        ],
+    }
+    for k, refs in anchors.items():
+        for r in refs:
+            g.add_anchor(k, r)
+    return g
+
+
+DEFAULT_ENTAILMENT_GRAPH: TheoryEntailmentGraph = build_default_physics_entailment_graph()
 
 
 @dataclass(frozen=True)
@@ -157,25 +286,119 @@ class ExperimentDAG:
                 deps[aid] = list(self.calibrations[aid].theory_dependencies)
         return deps
 
-    def check_circularity(self, node_id: str, tested_theory_tags: set[str]) -> dict[str, Any]:
-        """Flag circularity whenever an ancestor reduction/calibration assumes the tested theory."""
+    def check_circularity(
+        self,
+        node_id: str,
+        tested_theory_tags: set[str],
+        entailment_graph: TheoryEntailmentGraph | None = None,
+    ) -> dict[str, Any]:
+        """Semantic entailment circularity detector (transitively checks A |= B + independent anchors).
+
+        Classifies every ancestor theory dependency `dep` against `tested_theory_tags`:
+          - HARD_CIRCULAR (blocks Channel 4):
+              * Exact match (`dep in tested_theory_tags`), OR
+              * Stronger-assumption entailment (`dep |= t` for some `t in tested_theory_tags`), OR
+              * Unanchored entailed consequence (`t |= dep` for some `t` AND `dep` has NO independent anchor).
+          - ANCHORED_AUXILIARY (allowed & audited):
+              * `dep` has a registered independent experimental anchor (e.g. `SR_second_order_doppler`
+                anchored by Ives-Stilwell & CERN Bailey 1977) and does NOT entail the tested theory.
+          - UNANCHORED_AUXILIARY (allowed with explicit transparency record):
+              * `dep` is logically disjoint from the tested theory with no registered external anchor.
+        """
+        g = entailment_graph if entailment_graph is not None else DEFAULT_ENTAILMENT_GRAPH
         deps_by_node = self.collect_theory_dependencies(node_id)
-        collisions: list[dict[str, str]] = []
-        for nid, tags in deps_by_node.items():
-            for t in tags:
-                if t in tested_theory_tags:
-                    collisions.append({"dag_node": nid, "conflicting_theory_dep": t})
+        collisions: list[dict[str, Any]] = []
+        anchored_aux: list[dict[str, Any]] = []
+        unanchored_aux: list[dict[str, Any]] = []
+
+        for nid, dep_tags in deps_by_node.items():
+            for dep in dep_tags:
+                # 1. Exact match -> HARD_CIRCULAR
+                if dep in tested_theory_tags:
+                    collisions.append({
+                        "dag_node": nid,
+                        "conflicting_theory_dep": dep,
+                        "kind": "EXACT_MATCH",
+                        "entailment_path": [dep],
+                    })
+                    continue
+
+                # 2. Stronger assumption entails tested theory (dep |= t) -> HARD_CIRCULAR!
+                rev_path: list[str] | None = None
+                for t in sorted(tested_theory_tags):
+                    p = g.shortest_entailment_path(dep, t)
+                    if p is not None:
+                        rev_path = p
+                        break
+                if rev_path is not None:
+                    collisions.append({
+                        "dag_node": nid,
+                        "conflicting_theory_dep": dep,
+                        "kind": "SEMANTIC_ENTAILS_TESTED_THEORY",
+                        "entailment_path": rev_path,
+                    })
+                    continue
+
+                # 3. Tested theory entails dep (t |= dep)
+                fwd_path: list[str] | None = None
+                for t in sorted(tested_theory_tags):
+                    p = g.shortest_entailment_path(t, dep)
+                    if p is not None:
+                        fwd_path = p
+                        break
+
+                anchors = g.independent_anchors.get(dep, [])
+                if fwd_path is not None:
+                    if anchors:
+                        # Strictly weaker sub-theory independently constrained by external experiments!
+                        anchored_aux.append({
+                            "dag_node": nid,
+                            "auxiliary_dep": dep,
+                            "kind": "ANCHORED_WEAKER_SUBTHEORY",
+                            "entailment_path": fwd_path,
+                            "independent_anchors": list(anchors),
+                        })
+                    else:
+                        collisions.append({
+                            "dag_node": nid,
+                            "conflicting_theory_dep": dep,
+                            "kind": "SEMANTIC_UNANCHORED_ENTAILED_DEPENDENCY",
+                            "entailment_path": fwd_path,
+                        })
+                elif anchors:
+                    anchored_aux.append({
+                        "dag_node": nid,
+                        "auxiliary_dep": dep,
+                        "kind": "ANCHORED_AUXILIARY",
+                        "independent_anchors": list(anchors),
+                    })
+                else:
+                    unanchored_aux.append({
+                        "dag_node": nid,
+                        "auxiliary_dep": dep,
+                        "kind": "UNANCHORED_AUXILIARY",
+                    })
+
         return {
             "circular": len(collisions) > 0,
+            "semantic_entailment_checked": True,
             "tested_theory_tags": sorted(tested_theory_tags),
             "all_reduction_theory_deps": deps_by_node,
             "collisions": collisions,
+            "anchored_auxiliaries": anchored_aux,
+            "unanchored_auxiliaries": unanchored_aux,
         }
 
-    def audit_node(self, node_id: str, root_dir: Path, tested_theory_tags: set[str]) -> dict[str, Any]:
+    def audit_node(
+        self,
+        node_id: str,
+        root_dir: Path,
+        tested_theory_tags: set[str],
+        entailment_graph: TheoryEntailmentGraph | None = None,
+    ) -> dict[str, Any]:
         ancs = self.ancestors(node_id)
         raw_checks = [self.raw_nodes[a].verify_integrity(root_dir) for a in ancs if a in self.raw_nodes]
-        circ = self.check_circularity(node_id, tested_theory_tags)
+        circ = self.check_circularity(node_id, tested_theory_tags, entailment_graph=entailment_graph)
         assumps = self.collect_assumptions(node_id)
         node_desc = (
             self.reductions[node_id].__dict__

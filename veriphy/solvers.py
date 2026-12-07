@@ -301,13 +301,19 @@ def solve_gw150914_matched_filter(
     f_b = freqs[band]
     i0, i1 = int(15.2 * fs), int(15.6 * fs)
 
-    def _run_with_nperseg(nperseg_s: int, mg: float, mc_vals: np.ndarray) -> dict[str, float]:
+    def _run_with_nperseg(
+        nperseg_s: int,
+        mg: float,
+        mc_vals: np.ndarray,
+        *,
+        return_snr_series: bool = False,
+    ) -> dict[str, Any]:
         fw, psd_h = welch(h1, fs=fs, nperseg=int(nperseg_s * fs))
         _, psd_l = welch(l1, fs=fs, nperseg=int(nperseg_s * fs))
         sh = np.interp(freqs, fw, psd_h)
         sl = np.interp(freqs, fw, psd_l)
 
-        best = {"net_snr": -1.0, "h1_snr": 0.0, "l1_snr": 0.0, "best_mc": 0.0, "dt_ms": 0.0}
+        best: dict[str, Any] = {"net_snr": -1.0, "h1_snr": 0.0, "l1_snr": 0.0, "best_mc": 0.0, "dt_ms": 0.0}
         for mc in mc_vals:
             m_tot = mc / (eta ** 0.6)
             v = (np.pi * G_MSUN_OVER_C3 * m_tot * f_b) ** (1.0 / 3.0)
@@ -322,15 +328,19 @@ def solve_gw150914_matched_filter(
 
             snrs = []
             times = []
+            series_list = []
             for df_vec, psd_vec in ((hf, sh), (lf, sl)):
                 sigma = math.sqrt(4.0 * float(np.sum((np.abs(tmpl) ** 2) / psd_vec[band])) * df)
                 buf = np.zeros(n, dtype=np.complex128)
                 buf[band_idx] = df_vec[band] * np.conj(tmpl) / psd_vec[band]
                 z_c = 4.0 * np.fft.ifft(buf) * (n * df) / sigma
-                seg = np.abs(z_c[i0:i1])
+                abs_z = np.abs(z_c)
+                seg = abs_z[i0:i1]
                 pk = int(np.argmax(seg))
                 snrs.append(float(seg[pk]))
                 times.append((i0 + pk) / fs)
+                if return_snr_series:
+                    series_list.append(abs_z)
             net = math.hypot(snrs[0], snrs[1])
             if net > best["net_snr"]:
                 best = {
@@ -340,21 +350,49 @@ def solve_gw150914_matched_filter(
                     "best_mc": float(mc),
                     "dt_ms": (times[0] - times[1]) * 1000.0,
                 }
+                if return_snr_series:
+                    best["abs_z_h1"] = series_list[0]
+                    best["abs_z_l1"] = series_list[1]
         return best
 
     mc_grid = np.linspace(24.0, 38.0, mc_grid_points)
-    gr_baseline = _run_with_nperseg(4, 0.0, mc_grid)
-    tested = gr_baseline if m_g_eV == 0.0 else _run_with_nperseg(4, m_g_eV, mc_grid)
+    gr_baseline = _run_with_nperseg(4, 0.0, mc_grid, return_snr_series=True)
+    tested = gr_baseline if m_g_eV == 0.0 else _run_with_nperseg(4, m_g_eV, mc_grid, return_snr_series=True)
     # PSD-resolution convergence check (2s vs 4s Welch segment length)
     conv_check = _run_with_nperseg(2, m_g_eV, np.array([tested["best_mc"]]))
 
+    # Real empirical off-source H1-L1 time-slide background calibration (40 unphysical lags outside ±10ms!)
+    # Strictly exclude Hanning taper edges (<4s, >28s) and the GW150914 on-source window [13.5s, 17.5s].
+    zh = tested["abs_z_h1"]
+    zl = tested["abs_z_l1"]
+    off_mask = np.zeros(n, dtype=bool)
+    off_mask[int(4.0 * fs) : int(13.5 * fs)] = True
+    off_mask[int(17.5 * fs) : int(28.0 * fs)] = True
+    zh_off = zh[off_mask]
+    zl_off = zl[off_mask]
+    n_slides = 40
+    bg_peaks: list[float] = []
+    for k in range(1, n_slides + 1):
+        shift_samples = int(k * 0.25 * fs)  # 250 ms .. 10,000 ms >> 10.01 ms light-travel time!
+        bg_net = np.hypot(zh_off, np.roll(zl_off, shift_samples))
+        bg_peaks.append(float(np.max(bg_net)))
+    n_bg_exceed = sum(1 for pk in bg_peaks if pk >= tested["net_snr"])
+    timeslide_far_upper = (n_bg_exceed + 1) / (n_slides + 1)
+
     delta_chi2 = max(0.0, gr_baseline["net_snr"] ** 2 - tested["net_snr"] ** 2)
-    tension_sigma = math.sqrt(delta_chi2)
+    uncalibrated_sqrt_dchi2 = math.sqrt(delta_chi2)
 
     return {
         "solver": "1.5PN_SPA_MatchedFilter_ProfiledMc",
         "fidelity": "ConvergenceChecked",
         "refinement": "verified-interpreter",
+        "calibration_status": "UNCALIBRATED_1_5PN_LIKELIHOOD_RATIO",
+        "model_caveats": (
+            "1.5PN inspiral-only SPA waveform without merger-ringdown, spins, sky marginalization, "
+            "or full glitch modeling; sqrt(Δχ²) is an approximate inspiral likelihood-ratio separation "
+            "statistic, NOT a calibrated Gaussian significance (cf. Abbott et al. PRL 116, 221101, 2016 "
+            "IMR 90% C.L. m_g <= 1.2e-22 eV/c^2)."
+        ),
         "m_g_eV": m_g_eV,
         "band_hz": [f_low, f_high],
         "profiled_net_snr": tested["net_snr"],
@@ -365,6 +403,104 @@ def solve_gw150914_matched_filter(
         "causal_lag_within_10ms": abs(tested["dt_ms"]) < 10.01,
         "gr_baseline_net_snr": gr_baseline["net_snr"],
         "delta_chi2": delta_chi2,
-        "profiled_tension_sigma": tension_sigma,
+        "uncalibrated_1_5pn_sqrt_dchi2": uncalibrated_sqrt_dchi2,
+        "profiled_tension_sigma": uncalibrated_sqrt_dchi2,  # alias retained for backward compatibility
+        "off_source_time_slides": {
+            "n_slides": n_slides,
+            "n_bg_exceed_onsource": n_bg_exceed,
+            "empirical_p_upper": timeslide_far_upper,
+            "bg_median_peak_snr": float(np.median(bg_peaks)),
+            "bg_max_peak_snr": float(np.max(bg_peaks)),
+        },
         "psd_convergence_snr_diff": abs(tested["net_snr"] - conv_check["net_snr"]),
+    }
+
+
+def run_gw150914_injection_recovery(
+    root_dir: Path,
+    *,
+    injected_mc_msun: float = 30.0,
+    injected_snr: float = 20.0,
+    test_m_g_eV: float = 3e-22,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Synthetic GR 1.5PN injection-recovery calibration using the measured GW150914 H1/L1 PSDs.
+
+    Injects a known massless-graviton 1.5PN SPA signal into colored Gaussian noise drawn from
+    the measured H1 & L1 Welch PSDs and measures:
+      1) Recovered chirp mass error vs injected M_c
+      2) Null Δχ² when testing true GR (`m_g = 0`) vs massive graviton (`test_m_g_eV`)
+    """
+    h1, l1 = _load_gw150914_arrays(root_dir)
+    fs = 4096.0
+    dt = 1.0 / fs
+    n = len(h1)
+    freqs = np.fft.rfftfreq(n, dt)
+    df = freqs[1] - freqs[0]
+    f_low, f_high = 35.0, 250.0
+    band = (freqs >= f_low) & (freqs <= f_high)
+    f_b = freqs[band]
+    eta = 0.247
+
+    fw, psd_h = welch(h1, fs=fs, nperseg=int(4 * fs))
+    _, psd_l = welch(l1, fs=fs, nperseg=int(4 * fs))
+    sh_b = np.interp(f_b, fw, psd_h)
+    sl_b = np.interp(f_b, fw, psd_l)
+
+    def make_tmpl(mc: float, mg: float) -> np.ndarray:
+        m_tot = mc / (eta ** 0.6)
+        v = (np.pi * G_MSUN_OVER_C3 * m_tot * f_b) ** (1.0 / 3.0)
+        psi = (3.0 / (128.0 * eta * (v ** 5))) * (
+            1.0 + (3715.0 / 756.0 + 55.0 * eta / 9.0) * (v ** 2) - 16.0 * np.pi * (v ** 3)
+        )
+        if mg > 0.0:
+            lam_g = (H_EV_S * C_LIGHT) / mg
+            d_eff = (410.0 * MPC_TO_M) / 1.09
+            psi = psi - (np.pi * d_eff * C_LIGHT) / (lam_g * lam_g * f_b)
+        return (f_b ** (-7.0 / 6.0)) * np.exp(-1j * psi)
+
+    # Inject signal at target coherent net SNR = injected_snr (split equally across H1 & L1)
+    rng = np.random.default_rng(seed)
+    true_t = make_tmpl(injected_mc_msun, 0.0)
+    snr_each = injected_snr / math.sqrt(2.0)
+    sig_h = math.sqrt(4.0 * float(np.sum((np.abs(true_t) ** 2) / sh_b)) * df)
+    sig_l = math.sqrt(4.0 * float(np.sum((np.abs(true_t) ** 2) / sl_b)) * df)
+
+    noise_h = np.sqrt(sh_b / (4.0 * df)) * (rng.standard_normal(len(f_b)) + 1j * rng.standard_normal(len(f_b)))
+    noise_l = np.sqrt(sl_b / (4.0 * df)) * (rng.standard_normal(len(f_b)) + 1j * rng.standard_normal(len(f_b)))
+    data_h = (snr_each / sig_h) * true_t + noise_h
+    data_l = (snr_each / sig_l) * true_t + noise_l
+
+    mc_grid = np.linspace(26.0, 34.0, 33)
+
+    def _fit(mg: float) -> tuple[float, float]:
+        best_snr = -1.0
+        best_mc = 0.0
+        for mc in mc_grid:
+            tm = make_tmpl(float(mc), mg)
+            sh_norm = math.sqrt(4.0 * float(np.sum((np.abs(tm) ** 2) / sh_b)) * df)
+            sl_norm = math.sqrt(4.0 * float(np.sum((np.abs(tm) ** 2) / sl_b)) * df)
+            # Maximize over overall arrival phase (abs of complex inner product)
+            rh = abs(4.0 * complex(np.sum(data_h * np.conj(tm) / sh_b)) * df) / sh_norm
+            rl = abs(4.0 * complex(np.sum(data_l * np.conj(tm) / sl_b)) * df) / sl_norm
+            net = math.hypot(rh, rl)
+            if net > best_snr:
+                best_snr = net
+                best_mc = float(mc)
+        return best_snr, best_mc
+
+    gr_snr, gr_mc = _fit(0.0)
+    mg_snr, mg_mc = _fit(test_m_g_eV)
+    dchi2 = max(0.0, gr_snr**2 - mg_snr**2)
+    return {
+        "injected_mc_msun": injected_mc_msun,
+        "injected_net_snr": injected_snr,
+        "recovered_gr_mc_msun": gr_mc,
+        "recovered_gr_net_snr": gr_snr,
+        "mc_recovery_abs_error_msun": abs(gr_mc - injected_mc_msun),
+        "test_m_g_eV": test_m_g_eV,
+        "recovered_mg_mc_msun": mg_mc,
+        "recovered_mg_net_snr": mg_snr,
+        "injected_delta_chi2": dchi2,
+        "injected_sqrt_dchi2": math.sqrt(dchi2),
     }

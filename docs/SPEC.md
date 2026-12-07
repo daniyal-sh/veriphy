@@ -208,7 +208,7 @@ bridge <Name> : <Theory> -> <Experiment>.<ReductionNode> {
    - Contrasts `GalileanRelativity` vs. `SpecialRelativity` on Bailey et al. (1977) CERN Muon Storage Ring (`γ = 29.33`), plus a kernel-verified `morphism SR_reduces_to_Galilean` certifying exact Lagrange remainders for time dilation and kinetic energy on `|v/c| <= 0.01`.
 7. **Benchmark 7 — Real Public LIGO GW150914 Strain Data** (`examples/gw150914_graviton.phys`):
    - SHA-256-pinned GWOSC H1 & L1 4096 Hz 32s strain archives (`data/raw/gw150914/`).
-   - Runs Welch whitening + `[35, 250] Hz` 1.5PN SPA matched filter profiling freely over nuisance chirp mass $M_c \in [24, 38]\ M_\odot$, verifies Hanford–Livingston causal arrival lag (`~7.1 ms < 10.01 ms`), checks PSD-resolution convergence, and falsifies massive gravitons (`m_g ≥ 3×10⁻²² eV/c²` at `>14σ`).
+   - Runs Welch whitening + `[35, 250] Hz` 1.5PN SPA matched filter profiling freely over nuisance chirp mass $M_c \in [24, 38]\ M_\odot$, verifies Hanford–Livingston causal arrival lag (`~7.1 ms < 10.01 ms`), checks PSD-resolution convergence, calibrates background via **40 empirical off-source H1–L1 time slides** (`0/40` exceed on-source SNR `19.54`) + synthetic injection-recovery, and reports an honestly labeled **uncalibrated 1.5PN $\sqrt{\Delta\chi^2}$ likelihood-ratio separation statistic** against massive gravitons (explicitly distinguished from LIGO's full IMR Bayesian 90% C.L. bound).
 8. **Discovery Engine (`veriphy distinguish TheoryA TheoryB`):**
    - Nuisance-profiled minimax search for `>5σ` discriminating experimental regimes (`GR vs BransDicke`, `SR vs Galilean`, `Dirac vs QED`, `GR vs MassiveGraviton`).
 9. **Benchmarks 8–12 (v1.0 Complete Core):**

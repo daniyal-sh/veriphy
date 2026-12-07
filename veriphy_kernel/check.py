@@ -58,10 +58,29 @@ def dispatch_certificate(cert: dict[str, Any]) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1:
-        sys.stderr.write("Usage: python -m veriphy_kernel.check <cert.json | ->\n")
+        sys.stderr.write("Usage: python -m veriphy_kernel.check <cert.json | - | --batch>\n")
         return 2
 
     src = args[0]
+    if src == "--batch":
+        for line in sys.stdin:
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                cert = json.loads(s)
+                verdict = dispatch_certificate(cert)
+                sys.stdout.write(canonical_json(verdict) + "\n")
+            except (KernelError, ArithCertError, Lean4AdapterError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+                err_report = {
+                    "verified": False,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                }
+                sys.stdout.write(canonical_json(err_report) + "\n")
+        sys.stdout.flush()
+        return 0
+
     try:
         raw = sys.stdin.read() if src == "-" else Path(src).read_text(encoding="utf-8")
         cert = json.loads(raw)

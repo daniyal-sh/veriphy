@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from veriphy_kernel.arith_cert import ArithCertError, verify_arith_certificate
-from veriphy_kernel.canonical import canonical_hash, canonical_json
+from veriphy_kernel.canonical import canonical_hash, canonical_json, parse_fraction
 from veriphy_kernel.ir import (
     BINDER_LOCALITY_FILTERS,
     TY_BOOL,
@@ -31,8 +31,10 @@ from veriphy_kernel.ir import (
     ProvenanceEntry,
     ProvenanceLedger,
     Ty,
+    app_n,
     close_fvar,
     collect_consts,
+    const,
     filter_entails,
     free_vars,
     fvar,
@@ -41,6 +43,50 @@ from veriphy_kernel.ir import (
     subst_fvars,
     ty_fn,
 )
+from veriphy_kernel.lean4_adapter import Lean4AdapterError, verify_lean4_certificate
+
+
+def _build_kernel_builtin_rules() -> frozenset[tuple[str, str]]:
+    """Hardcoded primitive algebraic rewrite identities authenticated by the trusted kernel.
+
+    Untrusted certificates CANNOT self-certify arbitrary rules as `imported-proven` or `definitional`;
+    only rules matching one of these exact canonical `(lhs, rhs)` pairs may enter Λ as `kernel-builtin`.
+    """
+    bin_ty = ty_fn(TY_REAL, ty_fn(TY_REAL, TY_REAL))
+    add_c = const("add", bin_ty)
+    sub_c = const("sub", bin_ty)
+    mul_c = const("mul", bin_ty)
+    div_c = const("div", bin_ty)
+    zero_c = const("num_0_1", TY_REAL)
+    one_c = const("num_1_1", TY_REAL)
+    a, b, c = fvar("a", TY_REAL), fvar("b", TY_REAL), fvar("c", TY_REAL)
+
+    pairs = [
+        (app_n(add_c, a, b), app_n(add_c, b, a)),
+        (app_n(add_c, app_n(add_c, a, b), c), app_n(add_c, a, app_n(add_c, b, c))),
+        (app_n(add_c, a, zero_c), a),
+        (app_n(mul_c, a, b), app_n(mul_c, b, a)),
+        (app_n(mul_c, app_n(mul_c, a, b), c), app_n(mul_c, a, app_n(mul_c, b, c))),
+        (app_n(mul_c, a, one_c), a),
+        (app_n(mul_c, a, zero_c), zero_c),
+        (app_n(mul_c, a, app_n(add_c, b, c)), app_n(add_c, app_n(mul_c, a, b), app_n(mul_c, a, c))),
+        (app_n(sub_c, a, a), zero_c),
+        (app_n(div_c, app_n(mul_c, a, b), b), a),
+        (app_n(div_c, b, b), one_c),
+    ]
+    return frozenset((canonical_json(l.to_dict()), canonical_json(r.to_dict())) for l, r in pairs)
+
+
+KERNEL_BUILTIN_RULE_SIGNATURES: frozenset[tuple[str, str]] = _build_kernel_builtin_rules()
+
+
+def _matches_kernel_builtin_rule(rdef: dict[str, Any]) -> bool:
+    """Check exact structural match of `(lhs, rhs)` against kernel-authenticated builtin rules."""
+    if "lhs" not in rdef or "rhs" not in rdef:
+        return False
+    lhs_j = canonical_json(Expr.from_dict(rdef["lhs"]).to_dict())
+    rhs_j = canonical_json(Expr.from_dict(rdef["rhs"]).to_dict())
+    return (lhs_j, rhs_j) in KERNEL_BUILTIN_RULE_SIGNATURES
 
 
 class KernelError(Exception):
@@ -240,12 +286,20 @@ class PhysLiteChecker:
         for defn in self.payload.get("definitions", []):
             self._check_definition(defn)
 
-        # Load rewrite/inference rules with explicit Λ provenance tags
+        # Load rewrite/inference rules enforcing strict De Bruijn trust boundary:
+        # Untrusted certificates CANNOT self-certify arbitrary rules as `imported-proven` or `definitional`!
         for rule in self.payload.get("rules", []):
             rid = str(rule["id"])
             prov_status = str(rule.get("provenance_status", "asserted"))
-            if prov_status not in ("definitional", "imported-proven", "asserted"):
+            if prov_status not in ("definitional", "imported-proven", "postulate", "asserted"):
                 raise KernelError(f"Invalid rule provenance status for {rid}: {prov_status}")
+            if prov_status in ("definitional", "imported-proven"):
+                if not _matches_kernel_builtin_rule(rule):
+                    raise KernelError(
+                        f"Trust-boundary violation: untrusted certificate cannot self-certify rule '{rid}' "
+                        f"as '{prov_status}'; only kernel-builtin rules may enter Λ as imported-proven/definitional "
+                        f"(declare custom physics rules as 'postulate' [Δ] or 'asserted' [C])"
+                    )
             self.rules[rid] = rule
 
         # Execute derivation steps
@@ -269,25 +323,58 @@ class PhysLiteChecker:
         claim_exprs = [e for e in (final_fact.lhs, final_fact.rhs) if e is not None]
         grounding_res = self.check_grounding(claim_exprs)
 
-        # Optional operating-point Ω discharge check bundled in certificate
+        # Optional operating-point Ω discharge check bundled in certificate (STRICT predicate binding!)
         omega_discharge_res = None
         if "operating_box_check" in self.payload:
-            ob_cert = {"payload": {"arith_kind": "omega_operating_box", **self.payload["operating_box_check"]}}
+            ob_payload = self.payload["operating_box_check"]
+            ob_cert = {"payload": {"arith_kind": "omega_operating_box", **ob_payload}}
             try:
                 omega_discharge_res = verify_arith_certificate(ob_cert)
             except ArithCertError as exc:
                 raise KernelError(f"Operating-point Ω discharge failed: {exc}") from exc
-            # Mark discharged obligations in ledger
-            discharged_ids = {item["id"] for item in omega_discharge_res["checked"]}
+
+            # Bind EVERY discharged obligation strictly to its lifted structured predicate (kills ID spoofing!)
+            ob_by_id = {str(o["id"]): o for o in ob_payload.get("obligations", [])}
             for oid, entry in list(self.ledger.omega.items()):
-                if oid in discharged_ids:
-                    self.ledger.omega[oid] = ProvenanceEntry(
-                        id=entry.id,
-                        bucket="Omega",
-                        statement=entry.statement,
-                        status="discharged_on_box",
-                        metadata=entry.metadata,
+                if oid not in ob_by_id:
+                    continue
+                checked_ob = ob_by_id[oid]
+                lifted_pred = entry.metadata.get("omega_predicate")
+                if not isinstance(lifted_pred, dict):
+                    raise KernelError(
+                        f"Omega predicate binding error for '{oid}': lifted obligation has no structured "
+                        f"`side_condition_pred` and cannot be discharged by operating_box_check ID match alone"
                     )
+                l_kind = str(lifted_pred.get("kind", ""))
+                l_var = str(lifted_pred.get("var", ""))
+                c_kind = str(checked_ob.get("kind", ""))
+                c_var = str(checked_ob.get("var", ""))
+                if l_kind != c_kind or l_var != c_var:
+                    raise KernelError(
+                        f"Omega predicate binding mismatch for '{oid}': lifted ({l_kind}, var={l_var}) "
+                        f"!= box-checked ({c_kind}, var={c_var})"
+                    )
+                if "bound" in lifted_pred:
+                    if "bound" not in checked_ob:
+                        raise KernelError(f"Omega predicate binding mismatch for '{oid}': missing bound")
+                    l_bound = parse_fraction(lifted_pred["bound"])
+                    c_bound = parse_fraction(checked_ob["bound"])
+                    # Box check must entail the lifted predicate (exact or strictly stronger bound!)
+                    if l_kind in ("lt", "abs_lt") and c_bound > l_bound:
+                        raise KernelError(
+                            f"Omega predicate binding mismatch for '{oid}': box bound {c_bound} is weaker than lifted {l_bound}"
+                        )
+                    if l_kind == "gt" and c_bound < l_bound:
+                        raise KernelError(
+                            f"Omega predicate binding mismatch for '{oid}': box bound {c_bound} is weaker than lifted {l_bound}"
+                        )
+                self.ledger.omega[oid] = ProvenanceEntry(
+                    id=entry.id,
+                    bucket="Omega",
+                    statement=entry.statement,
+                    status="discharged_on_box",
+                    metadata={**entry.metadata, "discharged_predicate": checked_ob},
+                )
 
         return {
             "verified": True,
@@ -338,8 +425,23 @@ class PhysLiteChecker:
             entry_id = str(step["entry_id"])
             stmt = str(step["statement"])
             status = str(step.get("status", "active" if bucket == "Delta" else "asserted"))
-            if bucket == "Lambda" and status not in ("definitional", "imported-proven", "asserted"):
-                raise KernelError(f"Invalid Lambda provenance status: {status}")
+            if bucket == "Lambda":
+                if status not in ("definitional", "imported-proven", "external-ref", "asserted"):
+                    raise KernelError(f"Invalid Lambda provenance status: {status}")
+                if status == "imported-proven":
+                    # Untrusted certificates CANNOT claim `imported-proven` in Lambda without a live Lean 4 proof!
+                    live_cert = step.get("live_lean4_cert")
+                    if not isinstance(live_cert, dict):
+                        raise KernelError(
+                            f"Trust-boundary violation: Assump '{entry_id}' cannot self-certify as 'imported-proven' "
+                            f"in Lambda without an embedded `live_lean4_cert`; use status='external-ref' or bucket='Delta'/'C'"
+                        )
+                    try:
+                        lres = verify_lean4_certificate(live_cert)
+                    except Lean4AdapterError as exc:
+                        raise KernelError(f"Embedded live Lean 4 proof for '{entry_id}' failed: {exc}") from exc
+                    if not lres.get("live_checked"):
+                        raise KernelError(f"Embedded Lean 4 proof for '{entry_id}' was not live-checked")
             prov.add(ProvenanceEntry(entry_id, bucket, stmt, status, dict(step.get("metadata", {}))))
             lhs = Expr.from_dict(step["lhs"]) if "lhs" in step else None
             rhs = Expr.from_dict(step["rhs"]) if "rhs" in step else None
@@ -522,17 +624,38 @@ class PhysLiteChecker:
             self.check_expr_wellformed(lhs, env)
             self.check_expr_wellformed(rhs, env)
 
-            # Record rule in Λ with its explicit provenance tag
+            # Record rule in its honest provenance bucket (NEVER smuggle asserted rules into Λ!)
             r_status = str(rdef.get("provenance_status", "asserted"))
-            prov.add(
-                ProvenanceEntry(
-                    id=f"rule:{rid}",
-                    bucket="Lambda",
-                    statement=str(rdef.get("description", rid)),
-                    status=r_status,
-                    metadata=dict(rdef.get("metadata", {})),
+            if r_status in ("definitional", "imported-proven"):
+                prov.add(
+                    ProvenanceEntry(
+                        id=f"rule:{rid}",
+                        bucket="Lambda",
+                        statement=str(rdef.get("description", rid)),
+                        status="kernel-builtin",
+                        metadata=dict(rdef.get("metadata", {})),
+                    )
                 )
-            )
+            elif r_status == "postulate":
+                prov.add(
+                    ProvenanceEntry(
+                        id=f"rule:{rid}",
+                        bucket="Delta",
+                        statement=str(rdef.get("description", rid)),
+                        status="active",
+                        metadata=dict(rdef.get("metadata", {})),
+                    )
+                )
+            else:
+                prov.add(
+                    ProvenanceEntry(
+                        id=f"rule:{rid}",
+                        bucket="C",
+                        statement=str(rdef.get("description", rid)),
+                        status="asserted",
+                        metadata=dict(rdef.get("metadata", {})),
+                    )
+                )
 
             # Handle side condition for ApplyCond (Scoped Obligation Lifting!)
             if rule == "ApplyCond":
@@ -568,16 +691,35 @@ class PhysLiteChecker:
                                 f"{closed_stmt}"
                             )
                     ob_id = str(step.get("obligation_id", f"omega:{sid}:{rid}"))
+                    ob_meta: dict[str, Any] = {
+                        "from_rule": rid,
+                        "enclosing_filters": [f.filter_kind for f in scope],
+                    }
+                    # Mechanically instantiate structured predicate for strict operating_box_check binding!
+                    raw_pred = rdef.get("side_condition_pred")
+                    if isinstance(raw_pred, dict):
+                        p_var = str(raw_pred.get("var", ""))
+                        inst_var = p_var
+                        if p_var in subst_exprs:
+                            se = subst_exprs[p_var]
+                            if se.tag == "FVar":
+                                inst_var = str(se.data[0])
+                            else:
+                                inst_var = _pretty_expr(se)
+                        inst_pred: dict[str, Any] = {
+                            "kind": str(raw_pred["kind"]),
+                            "var": inst_var,
+                        }
+                        if "bound" in raw_pred:
+                            inst_pred["bound"] = raw_pred["bound"]
+                        ob_meta["omega_predicate"] = inst_pred
                     prov.add(
                         ProvenanceEntry(
                             id=ob_id,
                             bucket="Omega",
                             statement=closed_stmt,
                             status="lifted",
-                            metadata={
-                                "from_rule": rid,
-                                "enclosing_filters": [f.filter_kind for f in scope],
-                            },
+                            metadata=ob_meta,
                         )
                     )
 
@@ -698,15 +840,25 @@ class PhysLiteChecker:
             )
 
         elif rule == "Combine":
-            # Combines verified sub-facts (e.g., modus ponens / Fine's theorem lift / conjunction)
-            for dep_id in step.get("depends_on", []):
-                prov.merge(self._get_fact(dep_id).provenance)
+            # Combines verified sub-facts (strict: requires >= 1 premise and cannot forge a new equality!)
+            deps = list(step.get("depends_on", []))
+            if not deps:
+                raise KernelError(f"Combine step '{sid}' requires at least one premise in depends_on")
+            dep_facts = [self._get_fact(dep_id) for dep_id in deps]
+            for df in dep_facts:
+                prov.merge(df.provenance)
             lhs = Expr.from_dict(step["lhs"]) if "lhs" in step else None
             rhs = Expr.from_dict(step["rhs"]) if "rhs" in step else None
             if lhs is not None:
                 self.check_expr_wellformed(lhs, env)
             if rhs is not None:
                 self.check_expr_wellformed(rhs, env)
+            if lhs is not None and rhs is not None:
+                # Equality claimed by Combine MUST be directly proved by at least one premise!
+                if not any(df.lhs == lhs and df.rhs == rhs for df in dep_facts):
+                    raise KernelError(
+                        f"Combine step '{sid}' cannot forge an equality (lhs, rhs) not proved by its premises"
+                    )
             fact = VerifiedFact(
                 lhs=lhs,
                 rhs=rhs,

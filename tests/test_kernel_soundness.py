@@ -91,8 +91,9 @@ def _build_binder_congruence_cert(binder_head: str, rule_filter: str) -> dict:
                     "param_traits": {"z": ["Field"]},
                     "side_condition": "{z} != 0",
                     "side_condition_vars": ["z"],
+                    "side_condition_pred": {"kind": "ne_zero", "var": "z"},
                     "filter_kind": rule_filter,
-                    "provenance_status": "imported-proven",
+                    "provenance_status": "postulate",
                     "description": "z / z = 1 when z != 0",
                 }
             ],
@@ -175,7 +176,8 @@ def test_scoped_obligation_rejects_scope_escape() -> None:
                     "rhs": app(const("one_fn", f_ty), fvar("z", TY_REAL)).to_dict(),
                     "side_condition": "{z} != 0",
                     "side_condition_vars": ["z"],
-                    "provenance_status": "imported-proven",
+                    "side_condition_pred": {"kind": "ne_zero", "var": "z"},
+                    "provenance_status": "postulate",
                 }
             ],
             "steps": [
@@ -232,7 +234,7 @@ def test_trait_mismatch_is_hard_error_never_omega() -> None:
                     "lhs": app(const("id_op", f_ty), fvar("z", t_op)).to_dict(),
                     "rhs": fvar("z", t_op).to_dict(),
                     "param_traits": {"z": ["Field"]},
-                    "provenance_status": "imported-proven",
+                    "provenance_status": "postulate",
                 }
             ],
             "steps": [

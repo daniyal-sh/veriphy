@@ -466,6 +466,7 @@ def verify_weak_field_lagrange_remainder(payload: dict[str, Any]) -> dict[str, A
     return {
         "verified": True,
         "omega_operating_point_discharged": True,
+        "alpha_box": alpha_box.to_dict(),
         "linear_prediction": linear_pred.to_dict(),
         "lagrange_remainder_upper_bound": {
             "__rat__": f"{rem_iv.hi.numerator}/{rem_iv.hi.denominator}",

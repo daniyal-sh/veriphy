@@ -103,6 +103,7 @@ def tokenize(source: str) -> list[Token]:
 class TheoryDecl:
     name: str
     tags: list[str] = field(default_factory=list)
+    entails: list[str] = field(default_factory=list)
     sorts: list[dict[str, Any]] = field(default_factory=list)
     consts: list[dict[str, Any]] = field(default_factory=list)
     rules: list[dict[str, Any]] = field(default_factory=list)
@@ -369,7 +370,10 @@ class Parser:
         tags = attrs.get("tags", [])
         if isinstance(tags, str):
             tags = [tags]
-        th = TheoryDecl(name=name, tags=list(tags))
+        entails = attrs.get("entails", [])
+        if isinstance(entails, str):
+            entails = [entails]
+        th = TheoryDecl(name=name, tags=list(tags), entails=list(entails))
         self.expect("SYMBOL", "{")
         while not (self.peek().kind == "SYMBOL" and self.peek().value == "}"):
             kw = self.expect("IDENT").value

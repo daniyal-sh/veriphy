@@ -11,7 +11,7 @@ use crate::phys_lite::verify_phys_lite;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::{self, Read};
+use std::io::{self, BufRead, Read, Write};
 
 fn canonical_json_str(v: &Value) -> String {
     match v {
@@ -49,16 +49,38 @@ fn verify_lean4(cert: &Value) -> Result<Value, String> {
     let axioms = p.get("axioms_used").and_then(|x| x.as_array()).ok_or("Missing axioms_used")?;
     let banned = ["sorryAx", "Lean.ofReduceBool", "Lean.trustCompiler"];
     let std_ax = ["propext", "Classical.choice", "Quot.sound"];
+    let allowed_extra: Vec<&str> = p
+        .get("declared_physics_axioms")
+        .and_then(|x| x.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
     for ax in axioms {
         let a = ax.as_str().ok_or("Non-string axiom")?;
         if banned.contains(&a) {
             return Err(format!("Lean 4 proof uses forbidden axiom: {a}"));
         }
-        if !std_ax.contains(&a) {
+        if !std_ax.contains(&a) && !allowed_extra.contains(&a) {
             return Err(format!("Lean 4 proof uses undeclared non-standard axiom: {a}"));
         }
     }
-    Ok(json!({ "verified": true, "backend": "lean4", "checker": "veriphy-kernel-rs" }))
+    let mode = p.get("verification_mode").and_then(|x| x.as_str()).unwrap_or("attestation");
+    if mode == "attestation" {
+        if p.get("allow_unverified_attestation").and_then(|x| x.as_bool()) != Some(true) {
+            return Err(
+                "Unsigned Lean 4 attestation REJECTED by default trust boundary; pass allow_unverified_attestation=true to quarantine in bucket C"
+                    .to_string(),
+            );
+        }
+        return Ok(json!({
+            "verified": true,
+            "backend": "lean4",
+            "checker": "veriphy-kernel-rs",
+            "live_checked": false,
+            "attestation_only": true,
+            "trust_tag": "UNVERIFIED_ATTESTATION"
+        }));
+    }
+    Err(format!("Unsupported offline Lean 4 mode in Rust checker: '{mode}'"))
 }
 
 fn verify_certificate(cert: &Value) -> Result<Value, String> {
@@ -89,8 +111,33 @@ fn verify_certificate(cert: &Value) -> Result<Value, String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() != 2 {
-        eprintln!("Usage: veriphy-kernel-rs <cert.json | ->");
+        eprintln!("Usage: veriphy-kernel-rs <cert.json | - | --batch>");
         std::process::exit(2);
+    }
+    if args[1] == "--batch" {
+        let stdin = io::stdin();
+        let stdout = io::stdout();
+        let mut out = io::BufWriter::new(stdout.lock());
+        for line_res in stdin.lock().lines() {
+            let line = match line_res {
+                Ok(l) => l,
+                Err(_) => break,
+            };
+            let s = line.trim();
+            if s.is_empty() {
+                continue;
+            }
+            let report = match serde_json::from_str::<Value>(s) {
+                Ok(parsed) => match verify_certificate(&parsed) {
+                    Ok(ok) => ok,
+                    Err(err) => json!({ "verified": false, "error": err }),
+                },
+                Err(e) => json!({ "verified": false, "error": format!("JSON parse error: {e}") }),
+            };
+            let _ = writeln!(out, "{}", canonical_json_str(&report));
+        }
+        let _ = out.flush();
+        std::process::exit(0);
     }
     let raw = if args[1] == "-" {
         let mut buf = String::new();

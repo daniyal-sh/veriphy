@@ -134,7 +134,8 @@ def compile_derivation_cert(theory: TheoryDecl, deriv: dict[str, Any]) -> dict[s
             "backend": "lean4",
             "claim_id": claim_id,
             "payload": {
-                "verification_mode": "attestation",
+                "verification_mode": str(args.get("mode", "attestation")),
+                "allow_unverified_attestation": bool(args.get("allow_unverified_attestation", True)),
                 "lean_toolchain": str(args.get("toolchain", "leanprover/lean4:v4.36.0")),
                 "lake_manifest_sha256": canonical_hash({"physlib": "0.1.0"}),
                 "module": str(args.get("module", "Physlib.Custom")),
@@ -326,7 +327,7 @@ def compile_derivation_cert(theory: TheoryDecl, deriv: dict[str, Any]) -> dict[s
                 "rhs": const("EulerLagrangeEOM", t_dimless).to_dict(),
                 "side_condition": el.obligations_omega[0]["statement"],
                 "side_condition_vars": [],
-                "provenance_status": "imported-proven",
+                "provenance_status": "postulate",
                 "description": "Fundamental lemma of calculus of variations + integration by parts",
             }
         ]
@@ -397,7 +398,7 @@ def compile_derivation_cert(theory: TheoryDecl, deriv: dict[str, Any]) -> dict[s
                 "rhs": const("FieldEulerLagrangeEOM", t_dimless).to_dict(),
                 "side_condition": fel.obligations_omega[0]["statement"],
                 "side_condition_vars": [],
-                "provenance_status": "imported-proven",
+                "provenance_status": "postulate",
                 "description": "4D spacetime divergence theorem vanishing boundary variation",
             }
         ]
@@ -867,7 +868,16 @@ def run_phys_file(
         dag = dags_map[br.experiment_name]
         claim_key = f"{th.name}.{br.using_claims[0]}" if br.using_claims else ""
         verdict = result.derivation_verdicts[claim_key]
-        dag_audit = dag.audit_node(br.reduction_name, root, set(th.tags))
+        # Build per-theory semantic entailment graph (default physics ontology + `.phys` `entails: [...]`)
+        from veriphy.dag import DEFAULT_ENTAILMENT_GRAPH
+
+        eg_sem = DEFAULT_ENTAILMENT_GRAPH.copy()
+        theory_tags = set(th.tags) | {th.name}
+        for ent in th.entails:
+            eg_sem.add_entailment(th.name, str(ent))
+            for tg in th.tags:
+                eg_sem.add_entailment(str(tg), str(ent))
+        dag_audit = dag.audit_node(br.reduction_name, root, theory_tags, entailment_graph=eg_sem)
 
         # Enforce global interpretation consistency!
         global_interp = _verify_global_interpretation(br, dag, interpretations_map, theory_interps)
@@ -957,7 +967,18 @@ def run_phys_file(
         if global_interp is not None:
             ledger.links["global_interpretation"] = global_interp
         if br.discharge_omega:
+            # Never silently erase prose-discharged Ω: promote each into explicit boundary postulates (Δ)!
             ledger.links["discharged_omega"] = dict(br.discharge_omega)
+            ledger.links["promoted_boundary_postulates_delta"] = [
+                {
+                    "id": f"delta_boundary:{oid}",
+                    "promoted_from_omega": oid,
+                    "justification": str(just),
+                    "mechanically_proved": False,
+                }
+                for oid, just in br.discharge_omega.items()
+            ]
+            ledger.data_channel["boundary_assumptions_promoted_to_delta"] = len(br.discharge_omega)
         elif unresolved_omega and br.allow_conditional_omega:
             ledger.links["conditional_omega_warning"] = [o.get("id") for o in unresolved_omega]
         if imported_names:
@@ -1190,8 +1211,13 @@ def _execute_bridge_test(
         f_lo = float(_to_frac(targs.get("f_low"), Fraction(35, 1)))
         f_hi = float(_to_frac(targs.get("f_high"), Fraction(250, 1)))
         gw = solve_gw150914_matched_filter(root, m_g_eV=m_g, f_low=f_lo, f_high=f_hi)
-        z = gw["profiled_tension_sigma"]
-        tag = f"CONSISTENT ({z:.2f}σ)" if z <= 2.0 else (f"TENSION ({z:.2f}σ)" if z <= 5.0 else f"FALSIFIED ({z:.1f}σ)")
+        sep = gw["uncalibrated_1_5pn_sqrt_dchi2"]
+        ts = gw["off_source_time_slides"]
+        tag = (
+            f"CONSISTENT (Δχ²={gw['delta_chi2']:.1f}, bg={ts['n_bg_exceed_onsource']}/{ts['n_slides']})"
+            if sep <= 2.0
+            else f"DISFAVORED (√Δχ²_1.5PN={sep:.1f}, uncal)"
+        )
         return VerificationLedger(
             claim_name=br.name,
             theory_name=th.name,
@@ -1203,6 +1229,7 @@ def _execute_bridge_test(
                 "summary": (
                     f"1.5PN SPA H1+L1 profiled net SNR={gw['profiled_net_snr']:.2f} "
                     f"(M_c={gw['best_fit_mc_msun']:.1f} Msun, H1-L1 lag={gw['h1_minus_l1_lag_ms']:.2f} ms < 10.01 ms, "
+                    f"off-source slides={ts['n_bg_exceed_onsource']}/{ts['n_slides']} [bg max={ts['bg_max_peak_snr']:.1f}], "
                     f"PSD conv ΔSNR={gw['psd_convergence_snr_diff']:.2f})"
                 ),
             },
@@ -1215,13 +1242,20 @@ def _execute_bridge_test(
                 },
             },
             data_channel={
-                "method": "Nuisance-profiled 1.5PN matched-filter Δχ² on real LIGO GW150914 H1+L1",
+                "method": "Uncalibrated 1.5PN inspiral likelihood-ratio Δχ² + off-source H1-L1 time slides on LIGO GW150914",
+                "calibration_status": gw["calibration_status"],
+                "model_caveats": gw["model_caveats"],
                 "profiled_net_snr": gw["profiled_net_snr"],
                 "gr_baseline_net_snr": gw["gr_baseline_net_snr"],
                 "delta_chi2": gw["delta_chi2"],
-                "profiled_tension_sigma": z,
+                "uncalibrated_1_5pn_sqrt_dchi2": sep,
+                "profiled_tension_sigma": sep,
+                "off_source_time_slides": ts,
                 "verdict_tag": tag,
-                "summary": f"m_g={m_g:.1e} eV: net SNR={gw['profiled_net_snr']:.2f} vs GR {gw['gr_baseline_net_snr']:.2f} (Δχ²={gw['delta_chi2']:.1f}, {z:.2f}σ)",
+                "summary": (
+                    f"m_g={m_g:.1e} eV: net SNR={gw['profiled_net_snr']:.2f} vs GR {gw['gr_baseline_net_snr']:.2f} "
+                    f"(Δχ²_1.5PN={gw['delta_chi2']:.1f}, √Δχ²={sep:.2f} [uncalibrated], slides={ts['n_bg_exceed_onsource']}/{ts['n_slides']})"
+                ),
             },
         )
 
@@ -1517,8 +1551,24 @@ def _execute_bridge_test(
         )
 
     if method == "interval_gaussian":
-        # Generic certified-interval Gaussian tension test (Pound-Snider, Galileo, Rival ToE, or custom!)
-        pred_val = float(_to_frac(br.predictions.get("alpha_eep"), Fraction(0, 1)))
+        # Channel 1 -> Channel 2 binding: pull verified prediction interval directly from kernel verdict when present!
+        ar_wf = _extract_arith_result(verdict, "weak_field_lagrange")
+        if "alpha_box" in ar_wf:
+            pred_iv = (float(ar_wf["alpha_box"]["lo_float"]), float(ar_wf["alpha_box"]["hi_float"]))
+            if "alpha_eep" in br.predictions:
+                declared_p = float(_to_frac(br.predictions["alpha_eep"]))
+                if not (pred_iv[0] - 1e-15 <= declared_p <= pred_iv[1] + 1e-15):
+                    raise ValueError(
+                        f"Channel 1 -> Channel 2 binding violation in bridge '{br.name}': "
+                        f"declared predict alpha_eep={declared_p} contradicts kernel-verified interval {pred_iv}"
+                    )
+            pred_val = 0.5 * (pred_iv[0] + pred_iv[1])
+            bound_from_ch1 = True
+        else:
+            pred_val = float(_to_frac(br.predictions.get("alpha_eep"), Fraction(0, 1)))
+            pred_iv = (pred_val, pred_val)
+            bound_from_ch1 = False
+
         if "observed" in targs:
             obs_v = float(targs["observed"])
             stat_s = float(targs["stat"])
@@ -1538,7 +1588,7 @@ def _execute_bridge_test(
             observed=obs_v,
             stat_sigma=stat_s,
             sys_sigma=sys_s,
-            pred_interval=(pred_val, pred_val),
+            pred_interval=pred_iv,
             name=br.name,
         )
         return VerificationLedger(
@@ -1547,7 +1597,12 @@ def _execute_bridge_test(
             experiment_name=br.experiment_name,
             reduction_id=br.reduction_name,
             logic_verdict=verdict,
-            compute_channel={"refinement": "extracted", "fidelity": "CertifiedInterval", "summary": f"alpha_pred={pred_val}"},
+            compute_channel={
+                "refinement": "extracted",
+                "fidelity": "CertifiedInterval",
+                "channel1_bound": bound_from_ch1,
+                "summary": f"alpha_pred={pred_val} (ch1_bound={bound_from_ch1})",
+            },
             measurement_channel=dag_audit,
             data_channel={
                 "method": "Interval-certified Gaussian stat+sys tension",

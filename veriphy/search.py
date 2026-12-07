@@ -36,8 +36,13 @@ from veriphy_kernel.ir import (
 # ---------------------------------------------------------------------------
 
 
-def build_lean4_fines_theorem_cert() -> dict[str, Any]:
-    """Pluggable `lean4` certificate envelope for Fine's Theorem (reducing arbitrary Λ -> Fin(16))."""
+def build_lean4_fines_theorem_cert(*, allow_unverified_attestation: bool = True) -> dict[str, Any]:
+    """Pluggable `lean4` certificate envelope for Fine's Theorem (reducing arbitrary Λ -> Fin(16)).
+
+    Note: Without a live Lean 4 / Physlib installation, this uses `allow_unverified_attestation=True`,
+    which `veriphy_kernel/lean4_adapter.py` explicitly quarantines in bucket `C` (`UNVERIFIED_ATTESTATION`)
+    rather than claiming live kernel verification!
+    """
     stmt = (
         "theorem fines_theorem_chsh (Λ : Type) [MeasurableSpace Λ] (μ : ProbabilityMeasure Λ) "
         "(A B : Fin 2 → Λ → Fin 2) : "
@@ -50,6 +55,7 @@ def build_lean4_fines_theorem_cert() -> dict[str, Any]:
         "claim_id": "lean4_fines_theorem_chsh",
         "payload": {
             "verification_mode": "attestation",
+            "allow_unverified_attestation": allow_unverified_attestation,
             "lean_toolchain": "leanprover/lean4:v4.36.0",
             "lake_manifest_sha256": canonical_hash({"physlib": "0.1.0", "mathlib": "pinned-2026"}),
             "module": "Physlib.QuantumInfo.Bell.FinesTheorem",
@@ -109,7 +115,7 @@ def build_chsh_lhv_cert(
             "bucket": "Lambda",
             "entry_id": "fines_theorem_chsh",
             "statement": "Fine's theorem: every local hidden-variable distribution over arbitrary measurable Λ lies in the convex hull of Fin(16) deterministic strategies",
-            "status": "imported-proven",
+            "status": "external-ref",
             "metadata": {"source_backend": "lean4", "declaration": "Physlib.QuantumInfo.Bell.FinesTheorem.fines_theorem_chsh"},
         },
         {
@@ -118,7 +124,7 @@ def build_chsh_lhv_cert(
             "bucket": "Lambda",
             "entry_id": "villes_inequality",
             "statement": "Ville's inequality: for any nonnegative test supermartingale M_n with M_0=1, P(sup_n M_n >= 1/α) <= α",
-            "status": "imported-proven",
+            "status": "external-ref",
             "metadata": {"source_backend": "lean4", "declaration": "Mathlib.Probability.Martingale.villes_inequality"},
         },
     ]
@@ -234,7 +240,7 @@ def build_eberhard_lhv_cert(form: str = "Eberhard") -> dict[str, Any]:
                     "bucket": "Lambda",
                     "entry_id": "fines_theorem_3outcome",
                     "statement": "Convex hull reduction over 3-outcome deterministic strategies Fin(81)",
-                    "status": "imported-proven",
+                    "status": "external-ref",
                 },
                 {
                     "id": "fin81_check",
@@ -356,8 +362,9 @@ def build_redshift_eep_cert(
             "param_traits": {"z": ["Additive", "Ord"]},
             "side_condition": "1 - 2*{z} > 0 (clocks strictly outside metric horizon)",
             "side_condition_vars": ["z"],
+            "side_condition_pred": {"kind": "lt", "var": "z", "bound": {"__rat__": "1/4"}},
             "filter_kind": "everywhere",
-            "provenance_status": "imported-proven",
+            "provenance_status": "postulate",
             "description": "In static metric with timelike Killing vector ξ=∂_t, conserved k·ξ yields f_r/f_e - 1 = (1 - 2u)^(-1/2) - 1",
         }
     ]

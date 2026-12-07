@@ -41,8 +41,8 @@ jobs:
         run: |
           cargo test --verbose
           cargo build --release
-      - name: Cross-verify Python kernel <-> Rust kernel parity (all 15 cert-arith + phys-lite + lean4)
-        run: python scripts/cross_check_kernels.py veriphy-kernel-rs/target/release/veriphy-kernel-rs
+      - name: Cross-verify Python kernel <-> Rust kernel parity (36 deterministic + 1,000 randomized fuzz certificates)
+        run: python scripts/cross_check_kernels.py veriphy-kernel-rs/target/release/veriphy-kernel-rs 1000
 
   lean4-live-check:
     runs-on: ubuntu-latest

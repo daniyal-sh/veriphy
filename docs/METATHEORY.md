@@ -86,3 +86,26 @@ $$\forall g \in G,\; \llbracket O \rrbracket(g \cdot s, g \cdot a) = \llbracket 
 
 - **Rational Intervals (`RInterval`):** Every operation (`+`, `-`, `*`, `/`, `pow_int`, integer `isqrt`, Machin alternating series for $\pi$, Taylor polynomials with exact Lagrange remainder bounds, and `outward_round` using `floor` on lower bounds and `ceil` on upper bounds) maintains the invariant $x \in [lo, hi]$ over $\mathbb{Q}$ with zero IEEE-754 floating-point rounding inside the trusted checker.
 - **Non-Commutative SOS over $\mathbb{Q}(\sqrt{d})$:** In any $C^*$-algebra or Hilbert space representation $\pi$ respecting the declared involutory/commuting relations, $w_k > 0$ (verified exactly in $\mathbb{Q}(\sqrt{d})$ without floats via quadratic inequality $a^2 \gtrless d b^2$) implies $\pi(w_k P_k^\dagger P_k) = w_k \pi(P_k)^\dagger \pi(P_k) \succeq 0$. Exact algebraic identity $\sum_k w_k P_k^\dagger P_k = T$ therefore implies $\pi(T) \succeq 0$ across **all** Hilbert-space dimensions simultaneously.
+
+
+---
+
+## 7. De Bruijn Trust Boundary & Adversarial Threat Model
+
+Under an adversarial certificate generator (e.g., an untrusted LLM or symbolic search agent):
+
+1. **No Self-Certified `imported-proven` Rules or Assumptions:**
+   - Untrusted certificates supplying `payload["rules"]` CANNOT claim `provenance_status` of `imported-proven` or `definitional` unless `(lhs, rhs)` structurally matches the kernel's hardcoded primitive algebraic table (`KERNEL_BUILTIN_RULE_SIGNATURES`).
+   - Custom physics rules must be declared `postulate` (routed to $\Delta$) or `asserted` (routed to $C$, never silently hidden in $\Lambda$).
+   - `Assump(bucket="Lambda", status="imported-proven")` is rejected unless backed by an embedded live-checked Lean 4 certificate; offline citations must declare `status="external-ref"`.
+2. **Lean 4 Type-Ascription & Exact Transitive Axiom Audit:**
+   - Unsigned Lean 4 attestations are **rejected by default**; explicit opt-in (`allow_unverified_attestation: true`) quarantines the entry into bucket $C$ (`UNVERIFIED_ATTESTATION`), never $\Lambda$.
+   - Live mode invokes Lean 4 to type-check `private theorem __veriphy_type_check : (<claimed_type>) := @<Module>.<Decl>` AND strictly parses `#print axioms <Module>.<Decl>` against the allowed axiom whitelist.
+3. **Structured $\Omega$ Predicate Binding:**
+   - Conditional rules carry a structured `side_condition_pred`; `ApplyCond` mechanically substitutes bound variables into `omega_predicate`, and `operating_box_check` enforces exact `(kind, var, bound)` entailment (blocking string-ID spoofing and weaker-bound attacks).
+   - Human prose `discharge_omega` justifications in `.phys` bridges never silently erase obligations — they are explicitly promoted into $\Delta$ (`promoted_boundary_postulates_delta`, `mechanically_proved: false`).
+4. **Combine & Channel 1 $\to$ Channel 2 Binding:**
+   - `Combine` requires $\ge 1$ premise and cannot assert an equality `(lhs, rhs)` absent from its premises.
+   - Channel 2 pulls verified prediction intervals directly from Channel 1 kernel verdicts and rejects contradictory `.phys` `predict` overrides.
+5. **Local Multiplicity Log Threat Boundary:**
+   - Append-only JSONL hash chains detect post-hoc modification, deletion, or reordering within the log, and use anytime-valid geometric e-value mixtures ($w_j = 2^{-(j+1)}$). Defending against wholesale local file replacement requires anchoring `head_sha256` to an external witness (signed git commit, transparency log, or OSF pre-registration).
